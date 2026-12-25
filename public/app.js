@@ -88,7 +88,7 @@ async function landingView() {
   const feat = (icon, h, t) => `<div class="feat"><span class="fi">${ICON[icon]}</span><h3 class="h3">${h}</h3><p class="muted">${t}</p></div>`;
   $('#app').innerHTML = `
     <header class="lnav"><a class="brand" href="#/" aria-label="Outreachly home"><i></i>Outreachly</a>
-      <nav class="links" aria-label="Site"><a href="#features">Features</a><a href="#how">How it works</a>${plans.length ? '<a href="#pricing">Pricing</a>' : ''}<a class="btn sm secondary" href="#/signin">Sign in</a></nav></header>
+      <nav class="links" aria-label="Site"><a href="#features">Features</a><a href="#how">How it works</a>${plans.length ? '<a href="#pricing">Pricing</a>' : ''}<a class="btn sm secondary" href="#/signin">Sign in</a><a class="btn sm" href="#/signin">Sign up</a></nav></header>
     <main>
       <section class="hero">
         <div class="copy">
@@ -136,8 +136,8 @@ async function loginView() {
       <div class="chat" style="background:rgba(255,255,255,.06)"><div class="bub out">Your order has shipped.<small>09:15</small></div><div class="bub in">Thank you!</div></div></div>
       <span class="caption" style="color:var(--rail-text)">WhatsApp + Email Outreach Platform</span></aside>
     <main class="form"><div class="box">
-      <h1 class="h1">Sign in</h1>
-      <p class="muted">Use your Google account to continue.</p>
+      <h1 class="h1">Sign in or sign up</h1>
+      <p class="muted">Use your Google account. New here? The same button creates your account automatically — nothing extra to fill in.</p>
       <div id="lerr">${cfg.google_error ? alertBox('err', cfg.google_error) : ''}</div>
       ${cfg.google ? `<button class="btn" id="google" type="button">Continue with Google</button>` : ''}
       ${cfg.dev_login ? `<form id="login" style="display:grid;gap:16px">
