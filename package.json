@@ -1,0 +1,12 @@
+{
+  "name": "outreachly",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "tokens": "node tools/gen-tokens.js"
+  }
+}

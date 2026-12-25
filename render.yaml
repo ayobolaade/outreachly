@@ -1,0 +1,20 @@
+# Render blueprint for Outreachly's backend. Import this repo on Render (render.com) and it
+# will offer this exact free web service, no manual setup needed.
+services:
+  - type: web
+    name: outreachly-api
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_SECRET
+        generateValue: true
+      - key: ADMIN_EMAILS
+        value: olu.adedayolive@gmail.com
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CONFIG_JSON
+        sync: false

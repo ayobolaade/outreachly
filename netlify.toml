@@ -1,0 +1,14 @@
+# Outreachly frontend on Netlify. The backend (Node + SQLite + the WhatsApp drip worker)
+# cannot run here as a persistent process, so it is hosted separately (e.g. Render) and
+# this site only serves the static client, proxying API calls to that backend.
+[build]
+  publish = "public"
+  command = ""
+
+# Set this to your backend's real URL once it's deployed (e.g. https://outreachly-api.onrender.com),
+# then uncomment the redirect below so the browser can call /api/* on this same domain.
+# [[redirects]]
+#   from = "/api/*"
+#   to = "https://YOUR-BACKEND-URL.onrender.com/api/:splat"
+#   status = 200
+#   force = true
