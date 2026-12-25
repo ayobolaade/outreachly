@@ -88,6 +88,10 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
       plan_price_ngn: plan?.custom ? null : plan?.price_ngn ?? null, plan_annual_price_ngn: plan?.custom ? null : plan?.annual_price_ngn ?? null,
       own_smtp_discount_pct: discountPct, own_smtp_discount_applied: applied,
       discounted_price_ngn: applyDiscount(plan?.price_ngn), discounted_annual_price_ngn: applyDiscount(plan?.annual_price_ngn),
+      phone: u.phone ?? null, business_name: u.business_name ?? null,
+      // Google only ever gives us a name and email. Ask once for the rest, right after first
+      // sign-in, rather than never getting it at all.
+      needs_profile: isAdminEmail(u.email) ? false : !(u.phone && u.business_name),
     };
   };
   const upsertUser = (email, name) => {
@@ -133,6 +137,16 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
     try { id = await verifyIdToken(body.idToken); } catch (e) { throw new HttpError(401, e.message); }
     return session(upsertUser(id.email, id.name));
   });
+  // One-time "finish setting up your account" step: phone and business name, which Google never
+  // gives us. Shown right after first sign-in until both are filled in.
+  route('PUT', '/api/v1/profile', true, ({ user, body }) => {
+    const phone = String(body.phone ?? '').trim().slice(0, 30);
+    const businessName = String(body.business_name ?? '').trim().slice(0, 120);
+    if (!phone) throw bad('Enter a phone number.');
+    if (!businessName) throw bad('Enter your business name.');
+    db.prepare('UPDATE users SET phone = ?, business_name = ? WHERE id = ?').run(phone, businessName, user.id);
+    return { ok: true };
+  });
   // Typing an email proves nothing, so once Google sign-in is actually configured, whitelisted
   // admin emails can no longer use this route — see googleConfigured() above. Before that, it's
   // the only way in at all, so admins may use it too (bootstrapping a fresh deployment).
@@ -149,7 +163,7 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
   // ---- admin console (administrators only)
   route('GET', '/api/v1/admin/overview', 'admin', () => {
     const one = (sql) => db.prepare(sql).get().n;
-    const customers = db.prepare(`SELECT u.id, u.name, u.email, u.created_at,
+    const customers = db.prepare(`SELECT u.id, u.name, u.email, u.phone, u.business_name, u.created_at,
       (SELECT COUNT(*) FROM contacts c WHERE c.user_id = u.id) contacts,
       (SELECT COUNT(*) FROM campaigns c WHERE c.user_id = u.id) campaigns,
       (SELECT COUNT(*) FROM messages m WHERE m.user_id = u.id AND m.status IN ('sent','delivered','read')) sent
@@ -210,6 +224,18 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
       return { id: u.id };
     });
     return { id: result.id, email, created, plan: plan?.name ?? null, days, channels: chans };
+  });
+
+  // Lets an admin see the app exactly as one customer sees it, for support and QA, without knowing
+  // or changing that customer's password (there isn't one — sign-in is Google-only). This issues a
+  // normal, short-lived session token for the customer's own account; the admin's own session is
+  // untouched and the browser switches back to it when they leave this view.
+  route('POST', '/api/v1/admin/customers/(\\d+)/view-as', 'admin', ({ params }) => {
+    const id = Number(params[0]);
+    const cust = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    if (!cust) throw new HttpError(404, 'Customer not found.');
+    if (db.prepare('SELECT 1 x FROM admin_emails WHERE email = ?').get(cust.email)) throw new HttpError(409, 'That account is an administrator, not a customer.');
+    return { token: signToken({ uid: cust.id, exp: now() + 3600000 }, secret), user: pubUser(cust) };
   });
 
   // Permanently delete a customer account: their own data only, never another admin's.
@@ -554,6 +580,19 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
     const r = tx(db, () => { db.prepare('UPDATE contacts SET group_id = NULL WHERE group_id = ? AND user_id = ?').run(id, user.id); return db.prepare('DELETE FROM groups WHERE id = ? AND user_id = ?').run(id, user.id); });
     if (!r.changes) throw new HttpError(404, 'Group not found.');
     return { ok: true };
+  });
+  // Sets a group's full membership in one call, instead of ticking contacts into it one at a time
+  // from the Contacts page. Replaces the group's membership outright: a contact left off this list
+  // is removed from the group (set back to "no group"), exactly like unchecking it would be.
+  route('PUT', '/api/v1/groups/(\\d+)/members', true, ({ user, params, body }) => {
+    const gid = Number(params[0]);
+    if (!db.prepare('SELECT 1 x FROM groups WHERE id = ? AND user_id = ?').get(gid, user.id)) throw new HttpError(404, 'Group not found.');
+    const ids = (Array.isArray(body.contact_ids) ? body.contact_ids : []).map(Number).filter(Number.isFinite);
+    tx(db, () => {
+      db.prepare('UPDATE contacts SET group_id = NULL WHERE group_id = ? AND user_id = ?').run(gid, user.id);
+      for (const id of ids) db.prepare('UPDATE contacts SET group_id = ? WHERE id = ? AND user_id = ?').run(gid, id, user.id);
+    });
+    return { ok: true, members: ids.length };
   });
   route('PUT', '/api/v1/contacts/(\\d+)/group', true, ({ user, params, body }) => {
     const gid = body.group_id ? Number(body.group_id) : null;

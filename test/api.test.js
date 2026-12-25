@@ -162,6 +162,45 @@ test('groups: group sends reach only members; auto-replies queue a reply for a m
   assert.equal((await call('/api/v1/auto-replies')).json.rules.length, 0);
 });
 
+test('groups: bulk "add contacts" sets a group\'s whole membership, including taking people back out', async () => {
+  const g = (await call('/api/v1/groups', { method: 'POST', body: { name: 'Launch list' } })).json.id;
+  const a = (await call('/api/v1/contacts', { method: 'POST', body: { channel: 'whatsapp', name: 'A', phone: '0803 000 0001', opted_in: true } })).json.id;
+  const b = (await call('/api/v1/contacts', { method: 'POST', body: { channel: 'whatsapp', name: 'B', phone: '0803 000 0002', opted_in: true } })).json.id;
+  assert.equal((await call('/api/v1/groups/999999/members', { method: 'PUT', body: { contact_ids: [a] } })).status, 404);
+  assert.equal((await call('/api/v1/groups/' + g + '/members', { method: 'PUT', body: { contact_ids: [a, b] } })).json.members, 2);
+  assert.equal((await call('/api/v1/groups')).json.groups.find((x) => x.id === g).members, 2);
+  assert.equal((await call('/api/v1/groups/' + g + '/members', { method: 'PUT', body: { contact_ids: [a] } })).json.members, 1);
+  assert.equal((await call('/api/v1/groups')).json.groups.find((x) => x.id === g).members, 1);
+});
+
+test('profile: a customer fills in phone and business name once, after Google only gives a name and email', async () => {
+  const tok = (await call('/api/v1/auth/google', { method: 'POST', tok: null, body: { idToken: mkToken(good({ email: 'profile-test@example.com', sub: 'u-profile' })) } })).json.token;
+  let me = (await call('/api/v1/auth/me', { tok })).json.user;
+  assert.equal(me.needs_profile, true);
+  assert.equal((await call('/api/v1/profile', { method: 'PUT', tok, body: { phone: '', business_name: 'Acme' } })).status, 400);
+  assert.equal((await call('/api/v1/profile', { method: 'PUT', tok, body: { phone: '0803 123 4567', business_name: 'Acme Ltd' } })).status, 200);
+  me = (await call('/api/v1/auth/me', { tok })).json.user;
+  assert.equal(me.needs_profile, false);
+  assert.equal(me.phone, '0803 123 4567');
+  assert.equal(me.business_name, 'Acme Ltd');
+  const adm = await adminToken();
+  assert.ok((await call('/api/v1/admin/overview', { tok: adm })).json.customers.some((c) => c.email === 'profile-test@example.com' && c.business_name === 'Acme Ltd'));
+});
+
+test('admin: "view as" opens a real session for that customer, without touching their account, and refuses another admin', async () => {
+  const adm = await adminToken();
+  const custTok = (await call('/api/v1/auth/google', { method: 'POST', tok: null, body: { idToken: mkToken(good({ email: 'viewas-test@example.com', sub: 'u-viewas' })) } })).json.token;
+  const custId = (await call('/api/v1/auth/me', { tok: custTok })).json.user.id;
+  assert.equal((await call('/api/v1/admin/customers/' + custId + '/view-as', { method: 'POST', tok: custTok })).status, 403);
+  const r = await call('/api/v1/admin/customers/' + custId + '/view-as', { method: 'POST', tok: adm });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.user.email, 'viewas-test@example.com');
+  assert.equal(r.json.user.role, 'customer');
+  const whoAmI = (await call('/api/v1/auth/me', { tok: r.json.token })).json.user;
+  assert.equal(whoAmI.email, 'viewas-test@example.com');
+  assert.equal((await call('/api/v1/admin/customers/999999/view-as', { method: 'POST', tok: adm })).status, 404);
+});
+
 const adminToken = async () => (await call('/api/v1/auth/google', { method: 'POST', tok: null, body: { idToken: mkToken(good()) } })).json.token;
 
 test('access keys: admin generates and emails keys, the customer redeems once, wrong email is refused', async () => {

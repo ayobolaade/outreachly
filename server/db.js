@@ -84,6 +84,11 @@ export function openDb(file = ':memory:') {
   if (!has('campaigns', 'poll_options')) db.exec("ALTER TABLE campaigns ADD COLUMN poll_options TEXT NOT NULL DEFAULT '[]'");
   if (!has('campaigns', 'scheduled_at')) db.exec('ALTER TABLE campaigns ADD COLUMN scheduled_at INTEGER');
   if (!has('contacts', 'wa_blocked')) db.exec('ALTER TABLE contacts ADD COLUMN wa_blocked INTEGER NOT NULL DEFAULT 0');
+  // A customer who signs in with Google gives us only their name and email. Phone and business
+  // name are asked for once, right after their first sign-in, so admin has a way to reach them
+  // outside the app and knows which business each account belongs to.
+  if (!has('users', 'phone')) db.exec('ALTER TABLE users ADD COLUMN phone TEXT');
+  if (!has('users', 'business_name')) db.exec('ALTER TABLE users ADD COLUMN business_name TEXT');
   migrateEmail(db);
   if (!has('contacts', 'channel')) splitContactsByChannel(db);
   return db;

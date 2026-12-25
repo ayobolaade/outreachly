@@ -60,7 +60,7 @@ async function api(path, { method = 'GET', body } = {}) {
   return j;
 }
 function say(msg) { $('#live').textContent = msg; }
-function signOut() { token = null; me = null; try { localStorage.removeItem('outreachly-token'); } catch { /* ignore */ } location.hash = '#/'; render(); }
+function signOut() { token = null; me = null; try { localStorage.removeItem('outreachly-token'); sessionStorage.removeItem('outreachly-admin-back'); } catch { /* ignore */ } location.hash = '#/'; render(); }
 const alertBox = (kind, msg) => `<div class="alert ${kind}" role="${kind === 'err' ? 'alert' : 'status'}">${ICON.alert}<p>${esc(msg)}</p></div>`;
 
 /* ---------- views ---------- */
@@ -118,10 +118,20 @@ async function landingView() {
           ${step('02', 'Create Your Campaign', 'Import contacts, craft your message, and set your sending schedule.')}
           ${step('03', 'Track & Optimize', 'Monitor performance in real-time and improve your results.')}
         </div></section></div>
-      ${plans.length ? `<section id="pricing" class="sect"><header><h2 class="h2">Simple, Transparent Pricing</h2><p class="muted">Choose the plan that fits your needs</p></header>${hasAnnual() ? `<div class="toggle" role="group" aria-label="Billing period"><button class="btn sm secondary" type="button" data-bill="month" aria-pressed="true">Monthly</button><button class="btn sm secondary" type="button" data-bill="year" aria-pressed="false">Annual</button></div>` : ''}<div class="plans" id="plans" aria-live="polite">${plansHtml()}</div></section>` : ''}
+      ${plans.length ? `<section id="pricing" class="sect"><header><h2 class="h2">Simple, Transparent Pricing</h2><p class="muted">Choose the plan that fits your needs. Already have your own SMTP server? Connect and verify it after you sign up for money off any plan below.</p></header>${hasAnnual() ? `<div class="toggle" role="group" aria-label="Billing period"><button class="btn sm secondary" type="button" data-bill="month" aria-pressed="true">Monthly</button><button class="btn sm secondary" type="button" data-bill="year" aria-pressed="false">Annual</button></div>` : ''}<div class="plans" id="plans" aria-live="polite">${plansHtml()}</div></section>` : ''}
       <div class="cta"><div class="inner"><h2 class="h2">Ready to start your outreach?</h2><a class="btn ink" href="#/signin">${ICON.send} Get Started</a></div></div>
     </main>
     <footer class="pfoot"><span class="brand"><i></i>Outreachly</span><span class="subtle">WhatsApp + Email Outreach Platform</span></footer>`;
+}
+
+async function completeProfileView() {
+  shell('', `
+    <div class="page-head"><div><h1 class="h1">Finish setting up your account</h1><p class="muted">Google only gave us your name and email. Two more details and you're in.</p></div></div>
+    <form id="profilef" class="card" style="max-width:480px">
+      <div class="field"><label for="pfp">Phone number</label><input id="pfp" class="input" required autocomplete="tel" placeholder="080..."></div>
+      <div class="field"><label for="pfb">Business name</label><input id="pfb" class="input" required autocomplete="organization" placeholder="Your company"></div>
+      <div id="pferr"></div><button class="btn" type="submit">Continue</button>
+    </form>`, 'Finish setting up');
 }
 
 async function loginView() {
@@ -164,7 +174,10 @@ function shell(active, inner, title) {
   delete document.documentElement.dataset.theme;
   document.body.className = '';
   const link = (href, key, icon, label) => `<a class="nav" href="#/${href}" ${active === key ? 'aria-current="page"' : ''}>${ICON[icon]}<span>${label}</span></a>`;
+  let adminBack = null;
+  try { adminBack = JSON.parse(sessionStorage.getItem('outreachly-admin-back') || 'null'); } catch { /* ignore */ }
   $('#app').innerHTML = `
+    ${adminBack ? `<div class="alert warn" role="status" style="border-radius:0"><div style="display:flex;justify-content:space-between;align-items:center;width:100%"><span>Viewing as <strong>${esc(me?.email)}</strong> (customer)</span><button class="btn sm secondary" id="back-to-admin" type="button">Return to admin</button></div></div>` : ''}
     <div class="top"><button class="btn ghost sm" id="menu" aria-label="Open menu" aria-expanded="false">${ICON.menu}</button><strong>Outreachly</strong></div>
     <div class="shell">
       <nav class="side" id="side" aria-label="Main"><div class="brand"><i></i>Outreachly</div>
@@ -211,8 +224,25 @@ function campaignTable(rows, showChannel) {
 
 const waTabs = (active) => `<nav class="tabs" aria-label="WhatsApp sections">${[['', 'Broadcasts'], ['groups', 'Groups'], ['auto-reply', 'Auto-reply']].map(([h, l]) => `<a href="#/whatsapp${h ? '/' + h : ''}" ${active === h ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
 
-async function groupsView() {
+async function groupsView(editingId = '') {
   const { groups } = await api('/groups');
+  let editor = '';
+  if (editingId) {
+    const g = groups.find((x) => String(x.id) === String(editingId));
+    if (g) {
+      const [{ contacts: wa }, { contacts: em }] = await Promise.all([api('/contacts?channel=whatsapp'), api('/contacts?channel=email')]);
+      const rows = [...wa.map((c) => ({ ...c, chan: 'WhatsApp' })), ...em.map((c) => ({ ...c, chan: 'Email' }))];
+      editor = `<form id="membersf" class="card" data-id="${g.id}" style="max-width:640px">
+        <h2 class="h3">Add contacts to "${esc(g.name)}"</h2>
+        <p class="muted">Tick everyone who should be in this group. Unticking someone takes them out of it.</p>
+        ${rows.length ? `<div class="wrap" style="max-height:360px;overflow:auto"><table><thead><tr><th scope="col"><span class="sr">In group</span></th><th scope="col">Name</th><th scope="col">Channel</th><th scope="col">Contact</th></tr></thead><tbody>${
+          rows.map((c) => `<tr><td><input type="checkbox" class="mem" value="${c.id}" ${c.group_id === g.id ? 'checked' : ''} aria-label="Include ${esc(c.name || c.phone || c.email)}"></td><td>${esc(c.name || 'No name')}</td><td>${c.chan}</td><td>${esc(c.phone || c.email || '')}</td></tr>`).join('')
+        }</tbody></table></div>` : '<p class="muted">No contacts yet. Add some from the Contacts pages first.</p>'}
+        <div id="memerr"></div>
+        <div class="row" style="margin-top:12px"><button class="btn" type="submit">Save members</button><a class="btn ghost" href="#/whatsapp/groups">Cancel</a></div>
+      </form>`;
+    }
+  }
   shell('whatsapp', `
     <div class="page-head"><div><h1 class="h1">WhatsApp groups</h1><p class="muted">Put contacts into groups, then send a broadcast to one group.</p></div></div>
     ${waTabs('groups')}
@@ -220,8 +250,9 @@ async function groupsView() {
       <div class="field"><label for="gn">Group name</label><input id="gn" class="input" required maxlength="60" placeholder="VIP customers"></div>
       <div id="gerr"></div><button class="btn" type="submit">Create group</button></form>
     ${groups.length ? `<div class="wrap" role="region" aria-label="Groups" tabindex="0"><table><thead><tr><th scope="col">Group</th><th scope="col" class="num">Contacts</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${
-      groups.map((g) => `<tr><td>${esc(g.name)}</td><td class="num">${fmt(g.members)}</td><td class="num"><a class="btn ghost sm" href="#/new/whatsapp?group=${g.id}">Send to group</a><button class="btn ghost sm" data-act="grp-del" data-id="${g.id}" aria-label="Delete ${esc(g.name)}">Delete</button></td></tr>`).join('')}</tbody></table></div>`
-      : '<div class="wrap"><div class="empty"><p>No groups yet. Create one, then assign contacts to it from the Contacts page.</p></div></div>'}`, 'Groups');
+      groups.map((g) => `<tr><td>${esc(g.name)}</td><td class="num">${fmt(g.members)}</td><td class="num"><a class="btn ghost sm" href="#/whatsapp/groups?edit=${g.id}">Add contacts</a> <a class="btn ghost sm" href="#/new/whatsapp?group=${g.id}">Send to group</a><button class="btn ghost sm" data-act="grp-del" data-id="${g.id}" aria-label="Delete ${esc(g.name)}">Delete</button></td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="wrap"><div class="empty"><p>No groups yet. Create one, then assign contacts to it from the Contacts page.</p></div></div>'}
+    ${editor}`, 'Groups');
 }
 
 async function autoReplyView() {
@@ -498,8 +529,8 @@ async function adminView(editing = '', editPlan = null, issued = null, newApiKey
         <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="label" style="margin-bottom:6px">Access to</legend><div class="row"><label class="check"><input id="ocw" type="checkbox" checked><span>WhatsApp</span></label><label class="check"><input id="ocem" type="checkbox" checked><span>Email</span></label></div></fieldset>
         <div id="ocerr"></div><div class="row"><button class="btn" type="submit">Add customer</button></div></form>
     </section>
-    <section><h2 class="h3" style="margin-bottom:16px">Customers</h2>${customers.length ? `<div class="wrap" role="region" aria-label="Customers" tabindex="0"><table><thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col" class="num">Contacts</th><th scope="col" class="num">Campaigns</th><th scope="col" class="num">Sent</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${
-      customers.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.email)}</td><td class="num">${fmt(c.contacts)}</td><td class="num">${fmt(c.campaigns)}</td><td class="num">${fmt(c.sent)}</td><td class="num"><button class="btn ghost sm" data-act="customer-del" data-id="${c.id}" data-email="${esc(c.email)}" aria-label="Delete ${esc(c.email)}">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="wrap"><div class="empty"><p>No customers have signed in yet.</p></div></div>'}</section>`, 'Admin console');
+    <section><h2 class="h3" style="margin-bottom:16px">Customers</h2>${customers.length ? `<div class="wrap" role="region" aria-label="Customers" tabindex="0"><table><thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Phone</th><th scope="col">Business</th><th scope="col" class="num">Contacts</th><th scope="col" class="num">Campaigns</th><th scope="col" class="num">Sent</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${
+      customers.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.email)}</td><td>${esc(c.phone || '\u2014')}</td><td>${esc(c.business_name || '\u2014')}</td><td class="num">${fmt(c.contacts)}</td><td class="num">${fmt(c.campaigns)}</td><td class="num">${fmt(c.sent)}</td><td class="num"><button class="btn ghost sm" data-act="view-as" data-id="${c.id}">View as</button> <button class="btn ghost sm" data-act="customer-del" data-id="${c.id}" data-email="${esc(c.email)}" aria-label="Delete ${esc(c.email)}">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="wrap"><div class="empty"><p>No customers have signed in yet.</p></div></div>'}</section>`, 'Admin console');
   const extra = await EM.adminHtml();
   if (extra) $('#main').insertAdjacentHTML('beforeend', extra);
 }
@@ -509,12 +540,13 @@ async function render() {
   if (!token) return location.hash === '#/signin' ? loginView() : landingView();
   try {
     if (!me) me = (await api('/auth/me')).user;
+    if (me.needs_profile) { await completeProfileView(); $('#main')?.focus({ preventScroll: true }); return; }
     const [path, qs] = location.hash.replace(/^#\//, '').split('?');
     const [r, id, sub] = path.split('/');
     const preGroup = new URLSearchParams(qs ?? '').get('group') ?? '';
     if (r === 'email') await EM.route(path.split('/'), qs);
     else if (r === 'new' && id === 'email') location.hash = '#/email/new';
-    else if (r === 'whatsapp' && id === 'groups') await groupsView();
+    else if (r === 'whatsapp' && id === 'groups') await groupsView(new URLSearchParams(qs ?? '').get('edit') ?? '');
     else if (r === 'whatsapp' && id === 'auto-reply') await autoReplyView();
     else if (r === 'whatsapp') await channelView(r);
     else if (r === 'new' && (id === 'whatsapp' || id === 'email')) await newView(id, preGroup);
@@ -593,6 +625,10 @@ document.addEventListener('submit', async (ev) => {
       me = r.user; await settingsView(alertBox('ok', 'Key redeemed. Your plan is active.')); say('Key redeemed');
     } else if (f === 'groupf') {
       await api('/groups', { method: 'POST', body: { name: val('gn') } }); await groupsView(); say('Group created');
+    } else if (f === 'membersf') {
+      const ids = [...document.querySelectorAll('.mem:checked')].map((x) => Number(x.value));
+      await api('/groups/' + ev.target.dataset.id + '/members', { method: 'PUT', body: { contact_ids: ids } });
+      location.hash = '#/whatsapp/groups'; await groupsView(); say(`${ids.length} contact${ids.length === 1 ? '' : 's'} in this group now`);
     } else if (f === 'rulef') {
       await api('/auto-replies', { method: 'POST', body: { keyword: val('rk'), reply: val('rr') } }); await autoReplyView(); say('Rule added');
     } else if (f === 'addc') {
@@ -601,6 +637,9 @@ document.addEventListener('submit', async (ev) => {
       const email = channel === 'email' ? val('ae') : null;
       await api('/contacts', { method: 'POST', body: { channel, name: val('an'), phone, email, opted_in: $('#ao').checked, group_id: val('ag') || null } });
       await contactsView(channel); say('Contact added');
+    } else if (f === 'profilef') {
+      await api('/profile', { method: 'PUT', body: { phone: val('pfp'), business_name: val('pfb') } });
+      me.needs_profile = false; await render();
     } else if (f === 'impc') {
       const channel = ev.target.dataset.channel ?? 'whatsapp';
       const r = await api('/contacts/import', { method: 'POST', body: { channel, csv: val('ic'), consent: $('#icon').checked, group_id: val('ig') || null } });
@@ -608,7 +647,7 @@ document.addEventListener('submit', async (ev) => {
       $('#main').insertAdjacentHTML('afterbegin', alertBox('ok', `${r.added} added, ${r.duplicates} already existed, ${r.invalid} skipped as invalid.`));
     }
   } catch (e) {
-    const target = { login: 'lerr', newc: 'cerr', editc: 'cerr', blocklistf: 'blerr', addc: 'aerr', groupf: 'gerr', keyf: 'kerr', keyimpf: 'kierr', apikeyf: 'akerr', redeemf: 'rcerr', rulef: 'rerr', impc: 'ierr', addadm: 'adderr', editadm: 'amsg', planf: 'perr', onboardc: 'ocerr' }[f];
+    const target = { login: 'lerr', newc: 'cerr', editc: 'cerr', blocklistf: 'blerr', addc: 'aerr', groupf: 'gerr', keyf: 'kerr', keyimpf: 'kierr', apikeyf: 'akerr', redeemf: 'rcerr', rulef: 'rerr', impc: 'ierr', addadm: 'adderr', editadm: 'amsg', planf: 'perr', onboardc: 'ocerr', membersf: 'memerr', profilef: 'pferr' }[f];
     if (target) showErr(target, e);
     if (btn) btn.disabled = false;
   }
@@ -618,6 +657,16 @@ document.addEventListener('click', async (ev) => {
   const t = ev.target.closest('button, a');
   if (!t) return;
   if (t.id === 'out') return signOut();
+  if (t.id === 'back-to-admin') {
+    let back = null;
+    try { back = JSON.parse(sessionStorage.getItem('outreachly-admin-back') || 'null'); } catch { /* ignore */ }
+    if (!back) return;
+    try { sessionStorage.removeItem('outreachly-admin-back'); } catch { /* ignore */ }
+    token = back.token; me = back.me;
+    try { localStorage.setItem('outreachly-token', token); } catch { /* ignore */ }
+    location.hash = '#/admin'; await render();
+    return;
+  }
   if (t.id === 'google') {
     t.disabled = true;
     try { const idToken = await googleSignIn(window.__google); await startSession(await api('/auth/google', { method: 'POST', body: { idToken } })); }
@@ -666,6 +715,13 @@ document.addEventListener('click', async (ev) => {
     else if (act === 'sample-add') { const r = await api('/admin/sample-data', { method: 'POST' }); await adminView(); say(r.added ? `${r.added} sample contacts added` : 'Sample contacts were already there'); }
     else if (act === 'sample-clear') { const r = await api('/admin/sample-data', { method: 'DELETE' }); await adminView(); say(r.removed ? `${r.removed} sample contacts cleared` : 'No sample data to clear'); }
     else if (act === 'del') { await api('/contacts/' + t.dataset.id, { method: 'DELETE' }); await contactsView(contactsChannel); say('Contact deleted'); }
+    else if (act === 'view-as') {
+      const r = await api('/admin/customers/' + t.dataset.id + '/view-as', { method: 'POST' });
+      try { sessionStorage.setItem('outreachly-admin-back', JSON.stringify({ token, me })); } catch { /* ignore */ }
+      token = r.token; me = r.user;
+      try { localStorage.setItem('outreachly-token', token); } catch { /* ignore */ }
+      location.hash = '#/dashboard'; await render();
+    }
     else if (act === 'customer-del') {
       $('#amsg').innerHTML = `<div class="alert warn">${ICON.alert}<div style="display:grid;gap:12px"><p>Permanently delete <strong>${esc(t.dataset.email)}</strong>? This removes their contacts, campaigns and message history. This cannot be undone.</p><div class="row"><button class="btn" data-act="customer-del-confirm" data-id="${t.dataset.id}">Delete permanently</button><button class="btn secondary" data-act="customer-del-cancel">Cancel</button></div></div></div>`;
       t.disabled = false; return;
