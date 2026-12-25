@@ -14,6 +14,18 @@ import { eligibleIds as sharedEligibleIds, queueMessages } from './campaigns.js'
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+// Our host's CDN caches /app.js for hours regardless of what cache-control we send, so a deploy that
+// changes app.js can sit invisible behind a stale edge copy until that cache naturally expires. index.html
+// itself isn't cached, so we stamp its <script src> with a hash of the *running* app.js's contents — a
+// real code change here means a new process (restart), which means a new hash, which means a brand-new
+// URL the CDN has never cached, so the new JS is guaranteed to load. Computed once per process; cheap.
+let appJsVersion = null;
+const getAppJsVersion = async () => {
+  if (appJsVersion) return appJsVersion;
+  try { appJsVersion = createHash('sha256').update(await readFile(path.join(PUBLIC_DIR, 'app.js'))).digest('hex').slice(0, 10); }
+  catch { appJsVersion = String(Date.now()); }
+  return appJsVersion;
+};
 const NGN_PER_USD = Number(process.env.NGN_PER_USD) || 1373; // approximate; set NGN_PER_USD to update
 const WA_MARKETING_USD = 0.062; // Nigeria marketing rate seen Nov 2026. Check Meta's live rate card.
 const OPT_OUT_WORDS = new Set(['STOP', 'UNSUBSCRIBE', 'OPT OUT', 'OPTOUT', 'CANCEL']);
@@ -779,7 +791,10 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
         const file = path.normalize(path.join(PUBLIC_DIR, rel));
         if (!file.startsWith(PUBLIC_DIR + path.sep)) throw new HttpError(404, 'Not found.');
         try {
-          const data = await readFile(file);
+          let data = await readFile(file);
+          if (rel === '/index.html') {
+            data = Buffer.from(data.toString('utf8').replace('src="/app.js"', `src="/app.js?v=${await getAppJsVersion()}"`));
+          }
           res.writeHead(200, { ...HEADERS, 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' });
           return res.end(data);
         } catch { /* fall through to 404 */ }
