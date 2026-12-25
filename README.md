@@ -17,8 +17,7 @@ Useful settings (environment variables):
 | Variable | Purpose |
 |---|---|
 | `ADMIN_EMAILS` | Comma-separated admin emails loaded on start, for example `ayobola.adedayo@gmail.com,other@company.com`. Default `ayobola.adedayo@gmail.com`. Admins then add, edit and remove emails in the Admin console. |
-| `FIREBASE_PROJECT_ID` | Firebase project that issued the Google sign-in tokens. Needed to verify them. |
-| `FIREBASE_CONFIG_JSON` | The web app config JSON from Firebase (apiKey, authDomain, projectId, appId). Shows the "Continue with Google" button. |
+| `GOOGLE_CLIENT_ID` | OAuth Client ID from Google Cloud Console (Credentials > Create Credentials > OAuth client ID > Web application). Verifies sign-in tokens and shows the "Continue with Google" button. No Firebase project needed. |
 | `NODE_ENV=production` | Turns off the dev sign-in completely. |
 | `APP_SECRET` | Signs session tokens. Set a long random value in production. |
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` | Official WhatsApp Cloud API credentials. Without them, sends are simulated. |
@@ -43,7 +42,7 @@ Useful settings (environment variables):
 ## Not done yet
 
 - **Email sending.** Emails are simulated until an SMTP or email API transport is added (`server/providers.js`).
-- **Google sign-in in a real browser.** The server-side token check is tested with generated keys. The popup flow needs your Firebase project values and has not been run against Google.
+- **Google sign-in in a real browser.** The server-side token check is tested with generated keys. The sign-in button needs your real `GOOGLE_CLIENT_ID` and has not been run against Google.
 - **Auto-reply, analytics charts, templates, scheduling, settings screen, payments.**
 - **Stack.** This slice uses Node's built-in server and SQLite so it could be built and tested without installing packages. The PRD stack (React, Vite, Express, PostgreSQL, Firebase Admin) is the target. The API contract, schema and tests carry over.
 - **WhatsApp opt-outs** from the webhook apply to every customer's matching contact, because one platform number is assumed. Per-customer numbers (Embedded Signup) are the next step.
@@ -54,7 +53,7 @@ Plans (Free, Starter, Pro or whatever you define) live in the database, in naira
 
 ## Google sign-in
 
-Set `FIREBASE_PROJECT_ID` and `FIREBASE_CONFIG_JSON` (the web app config from Firebase console, as one line of JSON). The sign-in page then shows "Continue with Google". Enable Google under Authentication > Sign-in method and add your domain under Authorized domains. Anyone whose Google email is in the admin list sees the admin console; everyone else is a customer. Set `NODE_ENV=production` to switch off the test sign-in.
+Set `GOOGLE_CLIENT_ID` to an OAuth Client ID from Google Cloud Console: console.cloud.google.com > APIs & Services > Credentials > Create Credentials > OAuth client ID > Web application. Under "Authorized JavaScript origins" add your deployed URL (e.g. `https://outreachly.bonto.page`); no redirect URI is needed. No Firebase project, app registration or config object is required at all. The sign-in page then shows the real "Continue with Google" button. Anyone whose Google email is in the admin list sees the admin console; everyone else is a customer. Set `NODE_ENV=production` to switch off the test sign-in.
 
 ## WhatsApp tools
 

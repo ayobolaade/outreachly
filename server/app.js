@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tx, getSettings } from './db.js';
 import { CEILINGS, dailyCap } from './limits.js';
-import { verifyFirebaseToken } from './firebase.js';
+import { verifyGoogleIdToken } from './google-auth.js';
 import { normalizeEmail, normalizePhone, parseCsv, signToken, verifyToken, localDate } from './util.js';
 import { smtpSend } from './smtp.js';
 import { makeVault, kvGet, kvSet } from './email/schema.js';
@@ -23,7 +23,7 @@ class HttpError extends Error {
 }
 const bad = (m) => new HttpError(400, m);
 
-export function createApp({ db, providers, now = () => Date.now(), env = process.env, secret = env.APP_SECRET || randomBytes(32).toString('hex'), verifyIdToken = (t) => verifyFirebaseToken(t, { projectId: env.FIREBASE_PROJECT_ID }), emailSend = null, resolver = null }) {
+export function createApp({ db, providers, now = () => Date.now(), env = process.env, secret = env.APP_SECRET || randomBytes(32).toString('hex'), verifyIdToken = (t) => verifyGoogleIdToken(t, { clientId: env.GOOGLE_CLIENT_ID }), emailSend = null, resolver = null }) {
   const settingsFor = (uid) => getSettings(db, uid);
 
   const eligibleIds = (user, channel, groupId = null) =>
@@ -75,13 +75,14 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
   };
   const session = (user) => ({ token: signToken({ uid: user.id, exp: now() + 7 * 86400000 }, secret), user: pubUser(user) });
 
-  // Google sign-in only becomes the real thing once FIREBASE_CONFIG_JSON is set (the public web
-  // app config from Firebase). Until then there's no way to prove an email belongs to the person
-  // typing it, so admins are blocked from the typed-email dev-login below. Once Google is wired up,
-  // that block kicks in automatically, and NODE_ENV=production hides dev-login entirely.
-  const googleConfigured = () => !!env.FIREBASE_CONFIG_JSON;
+  // Google sign-in only becomes the real thing once GOOGLE_CLIENT_ID is set (a plain OAuth Client ID
+  // from Google Cloud Console, nothing from Firebase needed). Until then there's no way to prove an
+  // email belongs to the person typing it, so admins are blocked from the typed-email dev-login
+  // below. Once Google is wired up, that block kicks in automatically, and NODE_ENV=production hides
+  // dev-login entirely.
+  const googleConfigured = () => !!env.GOOGLE_CLIENT_ID;
   route('GET', '/api/v1/config', false, () => ({
-    google: googleConfigured() ? JSON.parse(env.FIREBASE_CONFIG_JSON) : null,
+    google: googleConfigured() ? { clientId: env.GOOGLE_CLIENT_ID } : null,
     dev_login: env.NODE_ENV !== 'production' || !googleConfigured(),
   }));
   route('POST', '/api/v1/auth/google', false, async ({ body }) => {
@@ -701,7 +702,7 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
   });
   const HEADERS = {
     'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', 'x-frame-options': 'DENY',
-    'content-security-policy': "default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' https://*.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' data: https: ; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    'content-security-policy': "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src https://fonts.gstatic.com; connect-src 'self' https://*.googleapis.com https://accounts.google.com; frame-src https://accounts.google.com; img-src 'self' data: https: ; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   };
   const send = (res, status, data, type = 'application/json; charset=utf-8') => {
     res.writeHead(status, { ...HEADERS, 'content-type': type, 'cache-control': 'no-store' });

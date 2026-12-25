@@ -18,8 +18,7 @@ koyeb app init outreachly-api \
   --env PORT=3000 \
   --env APP_SECRET=<generate one: run `openssl rand -hex 32`> \
   --env ADMIN_EMAILS=olu.adedayolive@gmail.com \
-  --env FIREBASE_PROJECT_ID=clarity-5f78d \
-  --env FIREBASE_CONFIG_JSON='<paste the web app config object from Firebase console>'
+  --env GOOGLE_CLIENT_ID='<paste the OAuth Client ID from Google Cloud Console>'
 ```
 
 That's it. Koyeb reads the `start` script from `package.json`

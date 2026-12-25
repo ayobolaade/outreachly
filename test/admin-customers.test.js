@@ -4,7 +4,7 @@ import http from 'node:http';
 import { generateKeyPairSync, createSign } from 'node:crypto';
 import { openDb, seedAdmins, seedPlans } from '../server/db.js';
 import { createApp } from '../server/app.js';
-import { verifyFirebaseToken } from '../server/firebase.js';
+import { verifyGoogleIdToken } from '../server/google-auth.js';
 import { mockProvider } from '../server/providers.js';
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -28,12 +28,12 @@ before(async () => {
   seedPlans(db);
   seedAdmins(db, ['admin@outreachly.test']);
   const p = mockProvider();
-  const env2 = { FIREBASE_PROJECT_ID: 'outreachly-test' };
-  server = http.createServer(createApp({ db, providers: { whatsapp: p, email: p }, env: env2, secret: 'test-secret', now: () => clock, verifyIdToken: (t) => verifyFirebaseToken(t, { projectId: env2.FIREBASE_PROJECT_ID, getKey: async () => pem, now: clock }) }));
+  const env2 = { GOOGLE_CLIENT_ID: 'outreachly-test.apps.googleusercontent.com' };
+  server = http.createServer(createApp({ db, providers: { whatsapp: p, email: p }, env: env2, secret: 'test-secret', now: () => clock, verifyIdToken: (t) => verifyGoogleIdToken(t, { clientId: env2.GOOGLE_CLIENT_ID, getKey: async () => pem, now: clock }) }));
   await new Promise((r) => server.listen(0, r));
   base = 'http://127.0.0.1:' + server.address().port;
   token = (await call('/api/v1/auth/dev-login', { method: 'POST', tok: null, body: { email: 'ada@example.com', name: 'Ada' } })).json.token;
-  const idToken = mkToken({ aud: 'outreachly-test', iss: 'https://securetoken.google.com/outreachly-test', sub: 'admin1', email: 'admin@outreachly.test', email_verified: true, name: 'Admin', iat: Math.floor(clock / 1000) - 5, exp: Math.floor(clock / 1000) + 3600 });
+  const idToken = mkToken({ aud: 'outreachly-test.apps.googleusercontent.com', iss: 'https://accounts.google.com', sub: 'admin1', email: 'admin@outreachly.test', email_verified: true, name: 'Admin', iat: Math.floor(clock / 1000) - 5, exp: Math.floor(clock / 1000) + 3600 });
   adminTok = (await call('/api/v1/auth/google', { method: 'POST', tok: null, body: { idToken } })).json.token;
   await call('/api/v1/contacts', { method: 'POST', body: { name: 'Folake', phone: '08031234567', opted_in: true } });
   await call('/api/v1/groups', { method: 'POST', body: { name: 'VIP' } });

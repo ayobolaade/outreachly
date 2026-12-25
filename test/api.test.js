@@ -5,11 +5,11 @@ import { createHmac } from 'node:crypto';
 import { generateKeyPairSync, createSign } from 'node:crypto';
 import { openDb, seedAdmins, seedPlans } from '../server/db.js';
 import { createApp } from '../server/app.js';
-import { verifyFirebaseToken } from '../server/firebase.js';
+import { verifyGoogleIdToken } from '../server/google-auth.js';
 import { mockProvider } from '../server/providers.js';
 
 let server, base, token, db, mailer, clock = Date.UTC(2026, 10, 9, 9, 0, 0);
-const env = { WA_APP_SECRET: 'shh', WA_VERIFY_TOKEN: 'verify-me', FIREBASE_PROJECT_ID: 'outreachly-test', FIREBASE_CONFIG_JSON: '{"apiKey":"test"}' };
+const env = { WA_APP_SECRET: 'shh', WA_VERIFY_TOKEN: 'verify-me', GOOGLE_CLIENT_ID: 'outreachly-test.apps.googleusercontent.com' };
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const pem = publicKey.export({ type: 'spki', format: 'pem' });
 const mkToken = (claims, key = privateKey) => {
@@ -17,7 +17,7 @@ const mkToken = (claims, key = privateKey) => {
   const p = Buffer.from(JSON.stringify(claims)).toString('base64url');
   return `${h}.${p}.${createSign('RSA-SHA256').update(h + '.' + p).sign(key, 'base64url')}`;
 };
-const good = (o = {}) => ({ aud: 'outreachly-test', iss: 'https://securetoken.google.com/outreachly-test', sub: 'u1', email: 'ayobola.adedayo@gmail.com', email_verified: true, name: 'Ayobola', iat: Math.floor(clock / 1000) - 5, exp: Math.floor(clock / 1000) + 3600, ...o });
+const good = (o = {}) => ({ aud: 'outreachly-test.apps.googleusercontent.com', iss: 'https://accounts.google.com', sub: 'u1', email: 'ayobola.adedayo@gmail.com', email_verified: true, name: 'Ayobola', iat: Math.floor(clock / 1000) - 5, exp: Math.floor(clock / 1000) + 3600, ...o });
 const call = async (path, { method = 'GET', body, tok = token, raw, headers = {} } = {}) => {
   const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}), ...headers }, body: raw ?? (body ? JSON.stringify(body) : undefined) });
   const text = await r.text();
@@ -30,7 +30,7 @@ before(async () => {
   seedPlans(db);
   seedAdmins(db, ['Ayobola.Adedayo@gmail.com']);
   const p = mockProvider(); mailer = p;
-  server = http.createServer(createApp({ db, providers: { whatsapp: p, email: p }, env, secret: 'test-secret', now: () => clock, verifyIdToken: (t) => verifyFirebaseToken(t, { projectId: env.FIREBASE_PROJECT_ID, getKey: async () => pem, now: clock }) }));
+  server = http.createServer(createApp({ db, providers: { whatsapp: p, email: p }, env, secret: 'test-secret', now: () => clock, verifyIdToken: (t) => verifyGoogleIdToken(t, { clientId: env.GOOGLE_CLIENT_ID, getKey: async () => pem, now: clock }) }));
   await new Promise((r) => server.listen(0, r));
   base = 'http://127.0.0.1:' + server.address().port;
   token = (await call('/api/v1/auth/dev-login', { method: 'POST', tok: null, body: { email: 'ada@example.com', name: 'Ada' } })).json.token;

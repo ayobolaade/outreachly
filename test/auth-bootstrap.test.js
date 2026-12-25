@@ -5,9 +5,9 @@ import { openDb, seedAdmins, seedPlans } from '../server/db.js';
 import { createApp } from '../server/app.js';
 import { mockProvider } from '../server/providers.js';
 
-// Before Google sign-in is configured (no FIREBASE_CONFIG_JSON), a fresh deployment has no way for
+// Before Google sign-in is configured (no GOOGLE_CLIENT_ID), a fresh deployment has no way for
 // an administrator to sign in at all, so dev-login must work for admin emails too. The moment
-// FIREBASE_CONFIG_JSON is set, that door closes automatically (covered in test/api.test.js).
+// GOOGLE_CLIENT_ID is set, that door closes automatically (covered in test/api.test.js).
 let server, base, db;
 const call = async (path, { method = 'GET', body, tok = null } = {}) => {
   const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body: body ? JSON.stringify(body) : undefined });
