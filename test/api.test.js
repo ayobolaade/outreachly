@@ -9,7 +9,7 @@ import { verifyFirebaseToken } from '../server/firebase.js';
 import { mockProvider } from '../server/providers.js';
 
 let server, base, token, db, mailer, clock = Date.UTC(2026, 10, 9, 9, 0, 0);
-const env = { WA_APP_SECRET: 'shh', WA_VERIFY_TOKEN: 'verify-me', FIREBASE_PROJECT_ID: 'outreachly-test' };
+const env = { WA_APP_SECRET: 'shh', WA_VERIFY_TOKEN: 'verify-me', FIREBASE_PROJECT_ID: 'outreachly-test', FIREBASE_CONFIG_JSON: '{"apiKey":"test"}' };
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const pem = publicKey.export({ type: 'spki', format: 'pem' });
 const mkToken = (claims, key = privateKey) => {

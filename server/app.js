@@ -75,23 +75,29 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
   };
   const session = (user) => ({ token: signToken({ uid: user.id, exp: now() + 7 * 86400000 }, secret), user: pubUser(user) });
 
+  // Google sign-in only becomes the real thing once FIREBASE_CONFIG_JSON is set (the public web
+  // app config from Firebase). Until then there's no way to prove an email belongs to the person
+  // typing it, so admins are blocked from the typed-email dev-login below. Once Google is wired up,
+  // that block kicks in automatically, and NODE_ENV=production hides dev-login entirely.
+  const googleConfigured = () => !!env.FIREBASE_CONFIG_JSON;
   route('GET', '/api/v1/config', false, () => ({
-    google: env.FIREBASE_CONFIG_JSON ? JSON.parse(env.FIREBASE_CONFIG_JSON) : null,
-    dev_login: env.NODE_ENV !== 'production',
+    google: googleConfigured() ? JSON.parse(env.FIREBASE_CONFIG_JSON) : null,
+    dev_login: env.NODE_ENV !== 'production' || !googleConfigured(),
   }));
   route('POST', '/api/v1/auth/google', false, async ({ body }) => {
     let id;
     try { id = await verifyIdToken(body.idToken); } catch (e) { throw new HttpError(401, e.message); }
     return session(upsertUser(id.email, id.name));
   });
-  // Development only. Typing an email proves nothing, so whitelisted admin emails can never sign in here.
-  // Administrators sign in with Google.
+  // Typing an email proves nothing, so once Google sign-in is actually configured, whitelisted
+  // admin emails can no longer use this route — see googleConfigured() above. Before that, it's
+  // the only way in at all, so admins may use it too (bootstrapping a fresh deployment).
   route('POST', '/api/v1/auth/dev-login', false, ({ body }) => {
-    if (env.NODE_ENV === 'production') throw new HttpError(404, 'Not found.');
+    if (env.NODE_ENV === 'production' && googleConfigured()) throw new HttpError(404, 'Not found.');
     const email = normalizeEmail(body.email);
     const name = String(body.name ?? '').trim().slice(0, 80);
     if (!email) throw bad('Enter a valid email address.');
-    if (isAdminEmail(email)) throw new HttpError(403, 'Administrators sign in with Google.');
+    if (isAdminEmail(email) && googleConfigured()) throw new HttpError(403, 'Administrators sign in with Google.');
     return session(upsertUser(email, name));
   });
   route('GET', '/api/v1/auth/me', true, ({ user }) => ({ user: pubUser(user) }));
