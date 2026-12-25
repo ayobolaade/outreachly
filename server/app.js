@@ -79,11 +79,30 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
   // app config from Firebase). Until then there's no way to prove an email belongs to the person
   // typing it, so admins are blocked from the typed-email dev-login below. Once Google is wired up,
   // that block kicks in automatically, and NODE_ENV=production hides dev-login entirely.
-  const googleConfigured = () => !!env.FIREBASE_CONFIG_JSON;
-  route('GET', '/api/v1/config', false, () => ({
-    google: googleConfigured() ? JSON.parse(env.FIREBASE_CONFIG_JSON) : null,
-    dev_login: env.NODE_ENV !== 'production' || !googleConfigured(),
-  }));
+  // parseGoogleConfig never throws: a missing or malformed FIREBASE_CONFIG_JSON must not crash the
+  // config route (which would otherwise look, from the browser, exactly like Google being unset at
+  // all — the single most confusing failure mode here, so it gets a named, visible error instead).
+  const parseGoogleConfig = () => {
+    if (!env.FIREBASE_CONFIG_JSON) return { value: null, error: null };
+    try {
+      const value = JSON.parse(env.FIREBASE_CONFIG_JSON);
+      if (!value || typeof value !== 'object' || !value.apiKey || !value.appId) {
+        return { value: null, error: 'FIREBASE_CONFIG_JSON is valid JSON but is missing "apiKey" or "appId" — check you pasted the whole config object.' };
+      }
+      return { value, error: null };
+    } catch {
+      return { value: null, error: 'FIREBASE_CONFIG_JSON is not valid JSON — check it was pasted as one unbroken line, with no characters changed (smart quotes from Word/Notes will break it).' };
+    }
+  };
+  const googleConfigured = () => !!parseGoogleConfig().value;
+  route('GET', '/api/v1/config', false, () => {
+    const g = parseGoogleConfig();
+    return {
+      google: g.value,
+      google_error: g.error,
+      dev_login: env.NODE_ENV !== 'production' || !g.value,
+    };
+  });
   route('POST', '/api/v1/auth/google', false, async ({ body }) => {
     let id;
     try { id = await verifyIdToken(body.idToken); } catch (e) { throw new HttpError(401, e.message); }

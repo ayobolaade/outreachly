@@ -37,3 +37,28 @@ test('an admin email can use dev-login while Google sign-in is not yet configure
   assert.equal(r.status, 200);
   assert.equal(r.json.user.role, 'admin');
 });
+
+test('malformed FIREBASE_CONFIG_JSON is reported as a named error instead of silently looking unset', async () => {
+  const p = mockProvider();
+  const s2 = http.createServer(createApp({ db, providers: { whatsapp: p, email: p }, env: { FIREBASE_CONFIG_JSON: '{not valid json' }, secret: 'test-secret' }));
+  await new Promise((r) => s2.listen(0, r));
+  try {
+    const base2 = 'http://127.0.0.1:' + s2.address().port;
+    const r = await fetch(base2 + '/api/v1/config').then((x) => x.json());
+    assert.equal(r.google, null);
+    assert.match(r.google_error, /not valid JSON/);
+    assert.equal(r.dev_login, true); // stays reachable rather than locking everyone out
+  } finally { s2.close(); }
+});
+
+test('FIREBASE_CONFIG_JSON missing required fields is also reported, not silently ignored', async () => {
+  const p = mockProvider();
+  const s2 = http.createServer(createApp({ db, providers: { whatsapp: p, email: p }, env: { FIREBASE_CONFIG_JSON: '{"projectId":"x"}' }, secret: 'test-secret' }));
+  await new Promise((r) => s2.listen(0, r));
+  try {
+    const base2 = 'http://127.0.0.1:' + s2.address().port;
+    const r = await fetch(base2 + '/api/v1/config').then((x) => x.json());
+    assert.equal(r.google, null);
+    assert.match(r.google_error, /missing "apiKey" or "appId"/);
+  } finally { s2.close(); }
+});

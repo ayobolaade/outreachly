@@ -138,7 +138,7 @@ async function loginView() {
     <main class="form"><div class="box">
       <h1 class="h1">Sign in</h1>
       <p class="muted">Use your Google account to continue.</p>
-      <div id="lerr"></div>
+      <div id="lerr">${cfg.google_error ? alertBox('err', cfg.google_error) : ''}</div>
       ${cfg.google ? `<button class="btn" id="google" type="button">Continue with Google</button>` : ''}
       ${cfg.dev_login ? `<form id="login" style="display:grid;gap:16px">
         ${cfg.google ? '<p class="hint">Testing sign-in</p>' : ''}
