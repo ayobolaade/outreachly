@@ -720,7 +720,10 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
   });
   const HEADERS = {
     'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', 'x-frame-options': 'DENY',
-    'content-security-policy': "default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' https://*.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' data: https: ; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    // Firebase's Google sign-in popup flow loads https://apis.google.com/js/api.js itself (the
+    // gapi loader it uses for the auth helper/iframe) — without it in script-src, the popup fails
+    // partway through with a generic "auth/internal-error" and no clearer message from Firebase.
+    'content-security-policy': "default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' https://*.googleapis.com https://apis.google.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' data: https: ; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   };
   const send = (res, status, data, type = 'application/json; charset=utf-8') => {
     res.writeHead(status, { ...HEADERS, 'content-type': type, 'cache-control': 'no-store' });
