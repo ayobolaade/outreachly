@@ -422,18 +422,41 @@ function usageMeter(label, u) {
     ${unlimited ? '' : `<div class="progress" role="progressbar" aria-label="${label} used" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" style="margin-top:8px"><i style="width:${pct}%;${near ? 'background:var(--danger)' : ''}"></i></div>`}</div>`;
 }
 
-async function settingsView(msg = '') {
+const daysLeft = (ms) => Math.max(0, Math.ceil((ms - Date.now()) / 86400000));
+const accessLine = (ms) => (ms > Date.now() ? `Until ${esc(when(ms))} <span class="muted">(${daysLeft(ms)} day${daysLeft(ms) === 1 ? '' : 's'} left)</span>` : 'None');
+
+async function settingsView(msg = '', qs = '') {
   me = (await api('/auth/me')).user;
   const usage = await api('/usage');
+  const billingRef = new URLSearchParams(qs ?? '').get('billing');
+  let billingMsg = msg;
+  if (billingRef) {
+    try {
+      const r = await api('/billing/verify', { method: 'POST', body: { reference: billingRef } });
+      if (r.ok) { me = (await api('/auth/me')).user; billingMsg = alertBox('ok', 'Payment confirmed. Your plan is active.'); }
+      else billingMsg = alertBox('warn', `That payment is ${esc(r.status)}, not confirmed. Nothing was charged to your plan.`);
+    } catch (e) { billingMsg = alertBox('err', e.message); }
+    history.replaceState(null, '', '#/settings');
+  }
+  const { plans, card_available } = await api('/billing/plans');
   shell('settings', `
     <div class="page-head"><div><h1 class="h1">Settings</h1><p class="muted">Your account and plan.</p></div></div>
-    ${msg}
+    ${billingMsg}
     <section class="card" style="max-width:560px"><h2 class="h3">Your plan</h2>
-      <dl class="kv"><dt>Account</dt><dd>${esc(me.email)}</dd><dt>Plan</dt><dd>${esc(me.plan || 'No plan yet')}</dd>${me.plan_price_ngn != null ? `<dt>Price</dt><dd>${me.own_smtp_discount_applied ? `<span style="text-decoration:line-through;opacity:.6">${naira(me.plan_price_ngn)}</span> ${naira(me.discounted_price_ngn)} / month <span class="badge b-success">${me.own_smtp_discount_pct}% off for your own SMTP</span>` : `${naira(me.plan_price_ngn)} / month`}</dd>` : ''}<dt>WhatsApp access</dt><dd>${me.whatsapp_until > Date.now() ? 'Until ' + esc(when(me.whatsapp_until)) : 'None'}</dd><dt>Email access</dt><dd>${me.email_until > Date.now() ? 'Until ' + esc(when(me.email_until)) : 'None'}</dd></dl>
+      <dl class="kv"><dt>Account</dt><dd>${esc(me.email)}</dd><dt>Plan</dt><dd>${esc(me.plan || 'No plan yet')}</dd>${me.plan_price_ngn != null ? `<dt>Price</dt><dd>${me.own_smtp_discount_applied ? `<span style="text-decoration:line-through;opacity:.6">${naira(me.plan_price_ngn)}</span> ${naira(me.discounted_price_ngn)} / month <span class="badge b-success">${me.own_smtp_discount_pct}% off for your own SMTP</span>` : `${naira(me.plan_price_ngn)} / month`}</dd>` : ''}<dt>WhatsApp access</dt><dd>${accessLine(me.whatsapp_until)}</dd><dt>Email access</dt><dd>${accessLine(me.email_until)}</dd></dl>
       ${me.plan_price_ngn != null && !me.own_smtp_discount_applied ? `<p class="hint" style="margin-top:12px">Connect and verify your own SMTP server under Email → Settings to get ${me.own_smtp_discount_pct}% off this plan.</p>` : ''}</section>
     <section class="card" style="max-width:560px"><h2 class="h3">Usage this month</h2>
       <div class="grid" style="gap:16px">${usageMeter('Contacts', usage.contacts)}${usageMeter('WhatsApp messages', usage.whatsapp_monthly)}${usageMeter('Emails', usage.email_monthly)}</div>
       <p class="hint">Message counts reset at the start of each calendar month. Contacts count everyone you've added, whether or not they're opted in.</p></section>
+    <section class="card" style="max-width:560px"><h2 class="h3">Subscribe to a plan</h2>
+      <p class="muted">Pick a plan and pay directly — no key needed. Your access extends by 30 days (365 for annual) from today.</p>
+      ${!card_available ? alertBox('warn', "Card payments aren't set up on this account yet. An administrator needs to add a Paystack secret key.") : ''}
+      <div class="wrap" role="region" aria-label="Plans" tabindex="0"><table><thead><tr><th scope="col">Plan</th><th scope="col" class="num">Price</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${
+        plans.map((p) => `<tr><td>${esc(p.name)}<div class="hint">${esc(p.blurb)}</div></td><td class="num">${naira(p.checkout_price_ngn)} / month</td><td class="num">
+          <button class="btn sm" type="button" data-act="pay-card" data-plan="${p.id}" ${card_available ? '' : 'disabled'}>Pay with card</button>
+          <button class="btn ghost sm" type="button" disabled title="Coming soon">Pay with airtime <span class="badge b-info">Coming soon</span></button>
+        </td></tr>`).join('')}</tbody></table></div>
+      <div id="billerr"></div></section>
     <form id="redeemf" class="card" style="max-width:560px"><h2 class="h3">Redeem an access key</h2>
       <div class="field"><label for="rc">Access key</label><input id="rc" class="input" required autocomplete="off" placeholder="OUT-XXXX-XXXX-XXXX"><span class="hint">Your key was emailed to you. Each key works once.</span></div>
       <div id="rcerr"></div><button class="btn" type="submit">Redeem key</button></form>`, 'Settings');
@@ -553,7 +576,7 @@ async function render() {
     else if (r === 'campaign' && /^\d+$/.test(id ?? '') && sub === 'edit') await editView(id);
     else if (r === 'campaign' && /^\d+$/.test(id ?? '')) await campaignView(id);
     else if (r === 'contacts') await contactsView(id === 'email' ? 'email' : 'whatsapp');
-    else if (r === 'settings') await settingsView();
+    else if (r === 'settings') await settingsView('', qs);
     else if ((r === 'admin' || !r) && me.role === 'admin') await adminView();
     else await dashboardView();
     $('#main')?.focus({ preventScroll: true });
@@ -715,6 +738,13 @@ document.addEventListener('click', async (ev) => {
     else if (act === 'sample-add') { const r = await api('/admin/sample-data', { method: 'POST' }); await adminView(); say(r.added ? `${r.added} sample contacts added` : 'Sample contacts were already there'); }
     else if (act === 'sample-clear') { const r = await api('/admin/sample-data', { method: 'DELETE' }); await adminView(); say(r.removed ? `${r.removed} sample contacts cleared` : 'No sample data to clear'); }
     else if (act === 'del') { await api('/contacts/' + t.dataset.id, { method: 'DELETE' }); await contactsView(contactsChannel); say('Contact deleted'); }
+    else if (act === 'pay-card') {
+      t.disabled = true;
+      try {
+        const r = await api('/billing/checkout', { method: 'POST', body: { plan_id: t.dataset.plan, period: 'month', method: 'card' } });
+        location.href = r.authorization_url;
+      } catch (e) { $('#billerr').innerHTML = alertBox('err', e.message); t.disabled = false; }
+    }
     else if (act === 'view-as') {
       const r = await api('/admin/customers/' + t.dataset.id + '/view-as', { method: 'POST' });
       try { sessionStorage.setItem('outreachly-admin-back', JSON.stringify({ token, me })); } catch { /* ignore */ }

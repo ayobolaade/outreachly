@@ -6,7 +6,7 @@ import { generateKeyPairSync, createSign } from 'node:crypto';
 import { openDb, seedAdmins, seedPlans } from '../server/db.js';
 import { createApp } from '../server/app.js';
 import { verifyFirebaseToken } from '../server/firebase.js';
-import { mockProvider } from '../server/providers.js';
+import { mockProvider, mockPaystack } from '../server/providers.js';
 
 let server, base, token, db, mailer, clock = Date.UTC(2026, 10, 9, 9, 0, 0);
 const env = { WA_APP_SECRET: 'shh', WA_VERIFY_TOKEN: 'verify-me', FIREBASE_PROJECT_ID: 'outreachly-test', FIREBASE_CONFIG_JSON: '{"apiKey":"test","appId":"test"}', ALLOW_PRIVATE_SMTP: '1' };
@@ -30,7 +30,7 @@ before(async () => {
   seedPlans(db);
   seedAdmins(db, ['Ayobola.Adedayo@gmail.com']);
   const p = mockProvider(); mailer = p;
-  server = http.createServer(createApp({ db, providers: { whatsapp: p, email: p }, env, secret: 'test-secret', now: () => clock, verifyIdToken: (t) => verifyFirebaseToken(t, { projectId: env.FIREBASE_PROJECT_ID, getKey: async () => pem, now: clock }) }));
+  server = http.createServer(createApp({ db, providers: { whatsapp: p, email: p, paystack: mockPaystack() }, env, secret: 'test-secret', now: () => clock, verifyIdToken: (t) => verifyFirebaseToken(t, { projectId: env.FIREBASE_PROJECT_ID, getKey: async () => pem, now: clock }) }));
   await new Promise((r) => server.listen(0, r));
   base = 'http://127.0.0.1:' + server.address().port;
   token = (await call('/api/v1/auth/dev-login', { method: 'POST', tok: null, body: { email: 'ada@example.com', name: 'Ada' } })).json.token;
@@ -326,6 +326,46 @@ test('own-SMTP discount: a customer with a verified SMTP server gets money off t
   await call('/api/v1/admin/email/managed', { method: 'PUT', tok: adm, body: { own_smtp_discount_pct: 20 } });
   assert.equal((await call('/api/v1/auth/me', { tok })).json.user.discounted_price_ngn, 3920);
   await call('/api/v1/admin/email/managed', { method: 'PUT', tok: adm, body: { own_smtp_discount_pct: 10 } }); // restore, so later tests see the default
+});
+
+test('billing: a customer subscribes and pays by card, with no key to generate or redeem', async () => {
+  const tok = (await call('/api/v1/auth/google', { method: 'POST', tok: null, body: { idToken: mkToken(good({ email: 'billing-test@example.com', sub: 'u-billing' })) } })).json.token;
+  const before = (await call('/api/v1/auth/me', { tok })).json.user;
+  assert.equal(before.plan, null);
+  const list = await call('/api/v1/billing/plans', { tok });
+  assert.equal(list.json.card_available, true);
+  const starter = list.json.plans.find((p) => p.name === 'Starter');
+  assert.equal(starter.checkout_price_ngn, 4900);
+  // airtime is announced but refused: nothing to redeem or generate, just "coming soon"
+  assert.equal((await call('/api/v1/billing/checkout', { method: 'POST', tok, body: { plan_id: starter.id, period: 'month', method: 'airtime' } })).status, 409);
+  const co = await call('/api/v1/billing/checkout', { method: 'POST', tok, body: { plan_id: starter.id, period: 'month', method: 'card' } });
+  assert.equal(co.status, 200);
+  assert.ok(co.json.authorization_url.includes(co.json.reference));
+  assert.equal(db.prepare('SELECT status FROM payments WHERE reference = ?').get(co.json.reference).status, 'pending');
+  const ver = await call('/api/v1/billing/verify', { method: 'POST', tok, body: { reference: co.json.reference } });
+  assert.equal(ver.status, 200);
+  assert.equal(ver.json.ok, true);
+  const after = (await call('/api/v1/auth/me', { tok })).json.user;
+  assert.equal(after.plan, 'Starter');
+  assert.ok(after.whatsapp_until > clock && after.email_until > clock);
+  // verifying the same reference again is a no-op, not a second activation
+  const ver2 = await call('/api/v1/billing/verify', { method: 'POST', tok, body: { reference: co.json.reference } });
+  assert.deepEqual(ver2.json, { ok: true, already: true });
+  // someone else's reference is refused
+  const otherTok = (await call('/api/v1/auth/google', { method: 'POST', tok: null, body: { idToken: mkToken(good({ email: 'billing-test-2@example.com', sub: 'u-billing-2' })) } })).json.token;
+  assert.equal((await call('/api/v1/billing/verify', { method: 'POST', tok: otherTok, body: { reference: co.json.reference } })).status, 404);
+});
+
+test('billing: without a Paystack key configured, checkout says so plainly instead of offering a card form that cannot work', async () => {
+  const p = mockProvider();
+  const noPaystack = http.createServer(createApp({ db, providers: { whatsapp: p, email: p }, env, secret: 'test-secret', now: () => clock, verifyIdToken: (t) => verifyFirebaseToken(t, { projectId: env.FIREBASE_PROJECT_ID, getKey: async () => pem, now: clock }) }));
+  await new Promise((r) => noPaystack.listen(0, r));
+  const base2 = 'http://127.0.0.1:' + noPaystack.address().port;
+  const call2 = async (path, opts) => { const r = await fetch(base2 + path, { method: opts?.method ?? 'GET', headers: { 'content-type': 'application/json', ...(opts?.tok ? { authorization: 'Bearer ' + opts.tok } : {}) }, body: opts?.body ? JSON.stringify(opts.body) : undefined }); return { status: r.status, json: await r.json().catch(() => null) }; };
+  const list = await call2('/api/v1/billing/plans', { tok: token });
+  assert.equal(list.json.card_available, false);
+  assert.equal((await call2('/api/v1/billing/checkout', { method: 'POST', tok: token, body: { plan_id: 1, period: 'month', method: 'card' } })).status, 503);
+  noPaystack.close();
 });
 
 test('channel dashboard: totals, pace and 14-day history for WhatsApp', async () => {

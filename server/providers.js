@@ -42,6 +42,47 @@ export function whatsappCloud({ token, phoneId, fetchFn = fetch, version = 'v21.
   };
 }
 
+/** Card payments via Paystack. A customer never types a card number into this app: Paystack hosts
+ * that page, and we only ever see a reference and, once Paystack confirms it, the amount paid. */
+export function paystackProvider({ secretKey, fetchFn = fetch }) {
+  const call = async (path, init) => {
+    try {
+      const res = await fetchFn(`https://api.paystack.co${path}`, { ...init, headers: { authorization: `Bearer ${secretKey}`, 'content-type': 'application/json', ...init?.headers } });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || j?.status === false) return { ok: false, error: String(j?.message ?? `HTTP ${res.status}`).slice(0, 300) };
+      return { ok: true, data: j.data };
+    } catch (e) { return { ok: false, error: String(e.message ?? e).slice(0, 300) }; }
+  };
+  return {
+    name: 'paystack',
+    async initialize({ email, amountKobo, reference, callbackUrl, metadata }) {
+      const r = await call('/transaction/initialize', { method: 'POST', body: JSON.stringify({ email, amount: amountKobo, reference, callback_url: callbackUrl, metadata }) });
+      return r.ok ? { ok: true, authorizationUrl: r.data.authorization_url, reference: r.data.reference } : r;
+    },
+    async verify(reference) {
+      const r = await call(`/transaction/verify/${encodeURIComponent(reference)}`);
+      return r.ok ? { ok: true, status: r.data.status, amountKobo: r.data.amount, reference: r.data.reference } : r;
+    },
+  };
+}
+
+/** No Paystack secret key configured: checkout and verify routes report this plainly instead of a card form that can never work. */
+export function mockPaystack(label = 'paystack-mock') {
+  const txs = new Map();
+  return {
+    name: label,
+    async initialize({ email, amountKobo, reference, metadata }) {
+      txs.set(reference, { status: 'success', amountKobo, email, metadata });
+      return { ok: true, authorizationUrl: `https://mock-paystack.test/pay/${reference}`, reference };
+    },
+    async verify(reference) {
+      const t = txs.get(reference);
+      if (!t) return { ok: false, error: 'Transaction not found.' };
+      return { ok: true, status: t.status, amountKobo: t.amountKobo, reference };
+    },
+  };
+}
+
 export function providersFromEnv(env = process.env) {
   const whatsapp = env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID
     ? whatsappCloud({ token: env.WHATSAPP_TOKEN, phoneId: env.WHATSAPP_PHONE_ID })
@@ -49,5 +90,6 @@ export function providersFromEnv(env = process.env) {
   const email = env.SMTP_HOST && env.SMTP_FROM
     ? smtpProvider({ host: env.SMTP_HOST, port: Number(env.SMTP_PORT || 587), user: env.SMTP_USER, pass: env.SMTP_PASS, from: env.SMTP_FROM })
     : mockProvider('email-mock');
-  return { whatsapp, email };
+  const paystack = env.PAYSTACK_SECRET_KEY ? paystackProvider({ secretKey: env.PAYSTACK_SECRET_KEY }) : null;
+  return { whatsapp, email, paystack };
 }

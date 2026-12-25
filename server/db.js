@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS license_keys (
   email TEXT, status TEXT NOT NULL DEFAULT 'unused', created_by TEXT, created_at INTEGER NOT NULL,
   emailed_at INTEGER, email_error TEXT, redeemed_by INTEGER, redeemed_at INTEGER);
 CREATE TABLE IF NOT EXISTS user_settings (user_id INTEGER PRIMARY KEY REFERENCES users(id), json TEXT NOT NULL);
+-- A customer paying for their own plan, as opposed to an admin-issued access key or a direct
+-- admin onboard. One row per attempted payment, 'pending' until Paystack confirms it; the user's
+-- plan/expiry only ever changes once a row here reaches 'paid', and amount is re-checked against
+-- what Paystack actually reports before that happens, never trusted from the browser alone.
+CREATE TABLE IF NOT EXISTS payments (
+  id INTEGER PRIMARY KEY, reference TEXT UNIQUE NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id),
+  plan_id INTEGER NOT NULL REFERENCES plans(id), period TEXT NOT NULL CHECK (period IN ('month','year')),
+  amount_ngn INTEGER NOT NULL, method TEXT NOT NULL DEFAULT 'card', status TEXT NOT NULL DEFAULT 'pending',
+  created_at INTEGER NOT NULL, paid_at INTEGER);
 -- WhatsApp and email contacts are two separate address books, never one shared record: a person
 -- imported for WhatsApp and the same person imported for email become two distinct rows, each with
 -- only the one field (phone or email) its channel uses. "channel" says which book a row belongs to.

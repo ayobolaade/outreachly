@@ -289,6 +289,65 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
     return { ok: true };
   });
 
+  // ---- billing: a customer subscribing and paying for their own plan, card today, airtime later.
+  // Card payments never touch a card number here — Paystack hosts that page, we only get a reference.
+  const paystackRef = () => 'ork_' + randomBytes(12).toString('hex');
+  const priceFor = (plan, period, user) => {
+    const base = period === 'year' ? plan.annual_price_ngn : plan.price_ngn;
+    if (base == null) return null;
+    const discountPct = Number((kvGet(db, 'managed_sending') ?? {}).own_smtp_discount_pct ?? 10);
+    return usesOwnSmtp(user.id) ? Math.round(base * (1 - discountPct / 100)) : base;
+  };
+  route('GET', '/api/v1/billing/plans', true, ({ user }) => ({
+    plans: db.prepare('SELECT * FROM plans WHERE active = 1 AND custom = 0 ORDER BY sort, id').all().map((r) => {
+      const p = planRow(r);
+      return { ...p, checkout_price_ngn: priceFor(r, 'month', user), checkout_annual_price_ngn: priceFor(r, 'year', user) };
+    }),
+    card_available: !!providers.paystack,
+  }));
+  route('POST', '/api/v1/billing/checkout', true, async ({ user, body }) => {
+    if (body.method === 'airtime') throw new HttpError(409, 'Paying with airtime is coming soon. Use a card for now.');
+    if (!providers.paystack) throw new HttpError(503, "Card payments aren't set up yet. An administrator needs to add a Paystack secret key.");
+    const plan = db.prepare('SELECT * FROM plans WHERE id = ? AND active = 1 AND custom = 0').get(Number(body.plan_id));
+    if (!plan) throw bad('Choose one of the available plans.');
+    const period = body.period === 'year' ? 'year' : 'month';
+    const price = priceFor(plan, period, user);
+    if (price == null) throw bad(`That plan has no ${period}ly price.`);
+    const reference = paystackRef();
+    db.prepare('INSERT INTO payments (reference, user_id, plan_id, period, amount_ngn, method, status, created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(reference, user.id, plan.id, period, price, 'card', 'pending', now());
+    const r = await providers.paystack.initialize({
+      email: user.email, amountKobo: price * 100, reference,
+      callbackUrl: `${env.BASE_URL || ''}/#/settings?billing=${reference}`,
+      metadata: { user_id: user.id, plan_id: plan.id, period },
+    });
+    if (!r.ok) throw new HttpError(502, 'Could not start the payment: ' + r.error);
+    return { authorization_url: r.authorizationUrl, reference };
+  });
+  route('POST', '/api/v1/billing/verify', true, async ({ user, body }) => {
+    if (!providers.paystack) throw new HttpError(503, "Card payments aren't set up yet.");
+    const reference = String(body.reference ?? '');
+    const pay = db.prepare('SELECT * FROM payments WHERE reference = ? AND user_id = ?').get(reference, user.id);
+    if (!pay) throw new HttpError(404, 'Payment not found.');
+    if (pay.status === 'paid') return { ok: true, already: true };
+    const r = await providers.paystack.verify(reference);
+    if (!r.ok) throw new HttpError(502, 'Could not confirm the payment: ' + r.error);
+    if (r.status !== 'success') {
+      db.prepare('UPDATE payments SET status = ? WHERE reference = ?').run(r.status === 'abandoned' ? 'abandoned' : 'failed', reference);
+      return { ok: false, status: r.status };
+    }
+    if (r.amountKobo !== pay.amount_ngn * 100) throw new HttpError(409, "The amount Paystack confirmed doesn't match what this payment was for.");
+    const days = pay.period === 'year' ? 365 : 30;
+    const t = now(), until = t + days * 86400000;
+    tx(db, () => {
+      db.prepare("UPDATE payments SET status = 'paid', paid_at = ? WHERE reference = ?").run(t, reference);
+      const u = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+      const wa = Math.max(until, u.whatsapp_until ?? 0), em = Math.max(until, u.email_until ?? 0);
+      db.prepare('UPDATE users SET plan_id = ?, plan_expires_at = ?, whatsapp_until = ?, email_until = ? WHERE id = ?').run(pay.plan_id, Math.max(wa, em), wa, em, user.id);
+    });
+    return { ok: true };
+  });
+
   // ---- contacts: two separate address books, never one shared record. A row's "channel" says which
   // book it's in, and it only ever carries the one field (phone or email) that channel uses — the other
   // is always null, even if a caller supplies it. Importing the same person for both channels makes two
