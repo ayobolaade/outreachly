@@ -73,9 +73,22 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
   // ---- auth and roles
   // Role is read from the admin whitelist on every request, so removing an admin takes effect immediately.
   const isAdminEmail = (email) => !!db.prepare('SELECT 1 x FROM admin_emails WHERE email = ?').get(String(email).toLowerCase());
+  // A customer who has connected and verified their own SMTP server costs Outreachly nothing to send
+  // for them, so they get a discount off their plan price instead of being billed for managed sending.
+  // This mirrors (and is configured alongside) the managed-sending settings in server/email/routes.js.
+  const usesOwnSmtp = (userId) => !!db.prepare("SELECT 1 x FROM smtp_servers WHERE user_id = ? AND status = 'active' AND tested_ok = 1 LIMIT 1").get(userId);
   const pubUser = (u) => {
-    const plan = u.plan_id ? db.prepare('SELECT name FROM plans WHERE id = ?').get(u.plan_id) : null;
-    return { id: u.id, email: u.email, name: u.name, role: isAdminEmail(u.email) ? 'admin' : 'customer', plan: plan?.name ?? null, plan_expires_at: u.plan_expires_at ?? null, whatsapp_until: u.whatsapp_until ?? null, email_until: u.email_until ?? null };
+    const plan = u.plan_id ? db.prepare('SELECT * FROM plans WHERE id = ?').get(u.plan_id) : null;
+    const discountPct = Number((kvGet(db, 'managed_sending') ?? {}).own_smtp_discount_pct ?? 10);     // the configured rate, shown whether or not it currently applies
+    const applied = !!(plan && !plan.custom && usesOwnSmtp(u.id));
+    const applyDiscount = (p) => (p == null ? null : applied ? Math.round(p * (1 - discountPct / 100)) : p);
+    return {
+      id: u.id, email: u.email, name: u.name, role: isAdminEmail(u.email) ? 'admin' : 'customer',
+      plan: plan?.name ?? null, plan_expires_at: u.plan_expires_at ?? null, whatsapp_until: u.whatsapp_until ?? null, email_until: u.email_until ?? null,
+      plan_price_ngn: plan?.custom ? null : plan?.price_ngn ?? null, plan_annual_price_ngn: plan?.custom ? null : plan?.annual_price_ngn ?? null,
+      own_smtp_discount_pct: discountPct, own_smtp_discount_applied: applied,
+      discounted_price_ngn: applyDiscount(plan?.price_ngn), discounted_annual_price_ngn: applyDiscount(plan?.annual_price_ngn),
+    };
   };
   const upsertUser = (email, name) => {
     let user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);

@@ -477,7 +477,10 @@ export function registerEmailCore(ctx) {
   route('GET', `${BASE}/audit`, true, ({ user }) => ({ entries: db.prepare('SELECT id, actor, action, resource, resource_id, at FROM audit_logs WHERE user_id = ? ORDER BY id DESC LIMIT 200').all(user.id) }));
 
     /* ---------- managed sending: Outreachly sends for customers who do not want to run SMTP ---------- */
-  const MANAGED_DEFAULTS = { enabled: false, price_per_1000_ngn: 3500, enterprise_discount_pct: 30, daily_per_customer: 1000 };
+  // own_smtp_discount_pct: the flip side of managed sending. A customer who connects and verifies
+  // their own SMTP server is costing Outreachly nothing to send for them, so they get a discount off
+  // their plan price instead of a bill for managed sending — see pubUser() in server/app.js.
+  const MANAGED_DEFAULTS = { enabled: false, price_per_1000_ngn: 3500, enterprise_discount_pct: 30, daily_per_customer: 1000, own_smtp_discount_pct: 10 };
   const managed = () => ({ ...MANAGED_DEFAULTS, ...(ctx.kvGet(db, 'managed_sending') ?? {}) });
   const isEnterprise = (user) => !!(user.plan_id && db.prepare('SELECT custom FROM plans WHERE id = ?').get(user.plan_id)?.custom);
   const monthStart = () => Date.parse(new Date(now()).toISOString().slice(0, 8) + '01T00:00:00Z');
@@ -497,7 +500,7 @@ export function registerEmailCore(ctx) {
   route('PUT', '/api/v1/admin/email/managed', 'admin', ({ user, body }) => {
     const cur = managed();
     const n = (v, lo, hi, d) => { const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, Math.round(x))) : d; };
-    const next = { enabled: body.enabled === undefined ? cur.enabled : !!body.enabled, price_per_1000_ngn: n(body.price_per_1000_ngn, 0, 10000000, cur.price_per_1000_ngn), enterprise_discount_pct: n(body.enterprise_discount_pct, 0, 90, cur.enterprise_discount_pct), daily_per_customer: n(body.daily_per_customer, 1, 10000000, cur.daily_per_customer) };
+    const next = { enabled: body.enabled === undefined ? cur.enabled : !!body.enabled, price_per_1000_ngn: n(body.price_per_1000_ngn, 0, 10000000, cur.price_per_1000_ngn), enterprise_discount_pct: n(body.enterprise_discount_pct, 0, 90, cur.enterprise_discount_pct), daily_per_customer: n(body.daily_per_customer, 1, 10000000, cur.daily_per_customer), own_smtp_discount_pct: n(body.own_smtp_discount_pct, 0, 90, cur.own_smtp_discount_pct) };
     ctx.kvSet(db, 'managed_sending', next); audit(user, 'admin.managed_settings', 'platform', '', cur, next); return { settings: next };
   });
   route('POST', '/api/v1/admin/email/managed/servers', 'admin', async ({ user, body }) => {

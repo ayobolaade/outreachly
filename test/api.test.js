@@ -9,7 +9,7 @@ import { verifyFirebaseToken } from '../server/firebase.js';
 import { mockProvider } from '../server/providers.js';
 
 let server, base, token, db, mailer, clock = Date.UTC(2026, 10, 9, 9, 0, 0);
-const env = { WA_APP_SECRET: 'shh', WA_VERIFY_TOKEN: 'verify-me', FIREBASE_PROJECT_ID: 'outreachly-test', FIREBASE_CONFIG_JSON: '{"apiKey":"test","appId":"test"}' };
+const env = { WA_APP_SECRET: 'shh', WA_VERIFY_TOKEN: 'verify-me', FIREBASE_PROJECT_ID: 'outreachly-test', FIREBASE_CONFIG_JSON: '{"apiKey":"test","appId":"test"}', ALLOW_PRIVATE_SMTP: '1' };
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const pem = publicKey.export({ type: 'spki', format: 'pem' });
 const mkToken = (claims, key = privateKey) => {
@@ -268,6 +268,25 @@ test('admin: onboard a customer directly, no key to generate or redeem', async (
   const again = await call('/api/v1/admin/customers', { method: 'POST', tok: adm, body: { email: 'onboarded@example.com', plan_id: 2, days: 10, channels: ['email'] } });
   assert.equal(again.json.created, false);
   assert.equal(again.json.id, made.json.id);
+});
+
+test('own-SMTP discount: a customer with a verified SMTP server gets money off their plan, not a managed-sending bill', async () => {
+  const adm = await adminToken();
+  await call('/api/v1/admin/customers', { method: 'POST', tok: adm, body: { email: 'discount-test@example.com', plan_id: 1, days: 30 } }); // Starter, ₦4,900/mo, ₦49,900/yr
+  const tok = (await call('/api/v1/auth/google', { method: 'POST', tok: null, body: { idToken: mkToken(good({ email: 'discount-test@example.com', sub: 'u-discount' })) } })).json.token;
+  const before = (await call('/api/v1/auth/me', { tok })).json.user;
+  assert.deepEqual({ price: before.plan_price_ngn, applied: before.own_smtp_discount_applied, final: before.discounted_price_ngn }, { price: 4900, applied: false, final: 4900 }); // no discount without a server
+  assert.equal(before.own_smtp_discount_pct, 10); // the configured rate is shown even before it applies, so customers know what to aim for
+  const srv = await call('/api/v1/email/smtp-servers', { method: 'POST', tok, body: { name: 'Mine', host: 'smtp.example.test', port: 587, username: 'u', password: 'secret-pass', sender_email: 'hello@discount-test.test', sender_name: 'Me', daily_limit: 100 } });
+  const after1 = (await call('/api/v1/auth/me', { tok })).json.user;
+  assert.equal(after1.own_smtp_discount_applied, false);                                         // connected but not yet verified — no discount yet
+  db.prepare("UPDATE smtp_servers SET status = 'active', tested_ok = 1 WHERE id = ?").run(srv.json.id);
+  const after2 = (await call('/api/v1/auth/me', { tok })).json.user;
+  assert.deepEqual({ applied: after2.own_smtp_discount_applied, final: after2.discounted_price_ngn, annual: after2.discounted_annual_price_ngn }, { applied: true, final: 4410, annual: 44910 }); // 10% off once verified
+  // admin can change the discount rate, and it is reflected immediately
+  await call('/api/v1/admin/email/managed', { method: 'PUT', tok: adm, body: { own_smtp_discount_pct: 20 } });
+  assert.equal((await call('/api/v1/auth/me', { tok })).json.user.discounted_price_ngn, 3920);
+  await call('/api/v1/admin/email/managed', { method: 'PUT', tok: adm, body: { own_smtp_discount_pct: 10 } }); // restore, so later tests see the default
 });
 
 test('channel dashboard: totals, pace and 14-day history for WhatsApp', async () => {
