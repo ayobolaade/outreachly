@@ -55,7 +55,9 @@ function pickServer(db, c, cands, now, tz) {
 
 /** Resolve who gets a campaign. Suppressed, opted-out, invalid and unconsented addresses are removed, and counted. */
 export function resolveAudience(db, userId, aud = { type: 'all' }) {
-  const where = ['c.user_id = ?', 'c.email IS NOT NULL'];
+  // Sample/demo contacts (source='sample') are fake people for trying the product out — they must
+  // never receive a real send, so this exclusion is unconditional, not part of any audience filter.
+  const where = ['c.user_id = ?', 'c.email IS NOT NULL', "(c.source IS NULL OR c.source <> 'sample')"];
   const args = [userId];
   const type = aud.type ?? 'all';
   if (type === 'group' && aud.group_id) { where.push('c.group_id = ?'); args.push(Number(aud.group_id)); }

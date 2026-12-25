@@ -73,6 +73,28 @@ test('whatsapp and email contacts are fully separate books, not one shared recor
   assert.equal((await call('/api/v1/contacts', { method: 'POST', body: { channel: 'sms', name: 'X', phone: '0803 000 0000' } })).status, 400); // unknown channel refused
 });
 
+test('sample data: admin-only, seeds fake WhatsApp and email contacts, and they can never be targeted by a real send', async () => {
+  const adm = await adminToken();
+  assert.equal((await call('/api/v1/admin/sample-data', { method: 'POST' })).status, 403);     // customers cannot seed
+  assert.equal((await call('/api/v1/admin/sample-data', { method: 'DELETE' })).status, 403);
+  const seeded = await call('/api/v1/admin/sample-data', { method: 'POST', tok: adm });
+  assert.equal(seeded.status, 200);
+  assert.equal(seeded.json.added, 12);                                                          // 6 WhatsApp + 6 email
+  assert.equal((await call('/api/v1/admin/sample-data', { method: 'POST', tok: adm })).json.added, 0); // re-seeding is a no-op, not duplicates
+  const rows = db.prepare("SELECT channel, phone, email FROM contacts WHERE source = 'sample'").all();
+  assert.equal(rows.length, 12);
+  assert.ok(rows.filter((r) => r.channel === 'whatsapp').every((r) => r.phone && !r.email));
+  assert.ok(rows.filter((r) => r.channel === 'email').every((r) => r.email && !r.phone && r.email.endsWith('@example.com')));
+  // Safety guarantee: even though sample contacts are opted in, a real broadcast must never reach them —
+  // the admin's own audience count stays 0 for both channels while only sample contacts exist.
+  const waCamp = await call('/api/v1/campaigns', { method: 'POST', tok: adm, body: { name: 'Demo', channel: 'whatsapp', body: 'Hi' } });
+  assert.equal((await call('/api/v1/campaigns/' + waCamp.json.id, { tok: adm })).json.audience.eligible, 0);
+  assert.equal((await call('/api/v1/email/audience/preview', { method: 'POST', tok: adm, body: { audience: { type: 'all' } } })).json.recipients, 0);
+  const cleared = await call('/api/v1/admin/sample-data', { method: 'DELETE', tok: adm });
+  assert.equal(cleared.json.removed, 12);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM contacts WHERE source = 'sample'").get().n, 0);
+});
+
 test('campaign lifecycle: audience excludes non-consented contacts, launch queues, pause and resume', async () => {
   const c = await call('/api/v1/campaigns', { method: 'POST', body: { name: 'Promo', channel: 'whatsapp', body: 'Hello {{name}}' } });
   const id = c.json.id;

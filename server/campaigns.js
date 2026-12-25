@@ -8,7 +8,9 @@ export function eligibleIds(db, { userId, channel, groupId = null, weeklyPerCont
   // channel = ? is belt-and-braces alongside the column check above: WhatsApp and email are two
   // separate address books now, so a row's channel and its populated column always agree, but this
   // keeps a broadcast from ever reaching the wrong book even if that ever stopped being true.
-  return db.prepare(`SELECT id FROM contacts WHERE user_id = ? AND channel = ? AND opted_in = 1 AND opted_out_at IS NULL AND ${col} IS NOT NULL ${block} ${groupId ? 'AND group_id = ?' : ''}
+  // source <> 'sample' is a hard rule, not a preference: sample/demo contacts are fake people for
+  // trying the product out, and must never receive a real send regardless of opted_in or any setting.
+  return db.prepare(`SELECT id FROM contacts WHERE user_id = ? AND channel = ? AND opted_in = 1 AND opted_out_at IS NULL AND (source IS NULL OR source <> 'sample') AND ${col} IS NOT NULL ${block} ${groupId ? 'AND group_id = ?' : ''}
     AND id NOT IN (SELECT m.contact_id FROM messages m JOIN campaigns c ON c.id = m.campaign_id WHERE m.user_id = ? AND m.channel = ? AND c.kind = 'broadcast' AND m.status IN ('sent','queued') AND COALESCE(m.sent_at, m.created_at) > ?)`)
     .all(...[userId, channel, ...(groupId ? [groupId] : []), userId, channel, cutoff]).map((r) => r.id);
 }

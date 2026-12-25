@@ -427,6 +427,10 @@ async function adminView(editing = '', editPlan = null, issued = null, newApiKey
       <form id="addadm" class="row" style="align-items:flex-end"><div class="field" style="flex:1;min-width:240px"><label for="na">Add an administrator</label><input id="na" class="input" type="email" required placeholder="name@company.com"></div><button class="btn" type="submit">Add</button></form>
       <div id="adderr"></div>
     </section>
+    <section class="card"><h2 class="h3">Sample data</h2>
+      <p class="muted">Drop a few obviously-fake contacts into your own account to see the product filled in, then clear them out again. They're marked as sample data and can never receive a real WhatsApp message or email, however they're targeted.</p>
+      <div class="row"><button class="btn secondary" type="button" data-act="sample-add">Add sample contacts</button><button class="btn ghost" type="button" data-act="sample-clear">Clear sample data</button></div>
+    </section>
     <section class="card"><h2 class="h3">Access keys</h2>
       <p class="muted">Generate a key for a customer and email it to them. They enter it under Settings to start their plan. Each key works once.</p>
       ${issued ? `<div class="alert ok" role="status">${ICON.check}<div><p>${issued.length} ${issued.length === 1 ? 'key' : 'keys'} generated. Copy them now, they are not shown again.</p><ul class="plist" style="margin-top:8px">${issued.map((k) => `<li><code>${esc(k.code)}</code>${k.email ? `<span class="muted">${esc(k.email)}: ${k.emailed ? 'emailed' : 'not emailed' + (k.error ? ' (' + esc(k.error) + ')' : '')}</span>` : ''}</li>`).join('')}</ul></div></div>` : ''}
@@ -643,6 +647,8 @@ document.addEventListener('click', async (ev) => {
     else if (act === 'apikey-revoke') { await api('/admin/api-keys/' + t.dataset.id, { method: 'DELETE' }); await adminView(); say('API key revoked'); }
     else if (act === 'adm-cancel') { await adminView(); }
     else if (act === 'adm-del') { await api('/admin/admins/' + encodeURIComponent(t.dataset.email), { method: 'DELETE' }); await adminView(); say('Administrator removed'); }
+    else if (act === 'sample-add') { const r = await api('/admin/sample-data', { method: 'POST' }); await adminView(); say(r.added ? `${r.added} sample contacts added` : 'Sample contacts were already there'); }
+    else if (act === 'sample-clear') { const r = await api('/admin/sample-data', { method: 'DELETE' }); await adminView(); say(r.removed ? `${r.removed} sample contacts cleared` : 'No sample data to clear'); }
     else if (act === 'del') { await api('/contacts/' + t.dataset.id, { method: 'DELETE' }); await contactsView(contactsChannel); say('Contact deleted'); }
     else if (act === 'customer-del') {
       $('#amsg').innerHTML = `<div class="alert warn">${ICON.alert}<div style="display:grid;gap:12px"><p>Permanently delete <strong>${esc(t.dataset.email)}</strong>? This removes their contacts, campaigns and message history. This cannot be undone.</p><div class="row"><button class="btn" data-act="customer-del-confirm" data-id="${t.dataset.id}">Delete permanently</button><button class="btn secondary" data-act="customer-del-cancel">Cancel</button></div></div></div>`;
