@@ -139,7 +139,7 @@ async function loginView() {
       <h1 class="h1">Sign in</h1>
       <p class="muted">Use your Google account to continue.</p>
       <div id="lerr"></div>
-      ${cfg.google ? `<div id="gbtn" style="display:flex;justify-content:center;min-height:44px"></div>` : ''}
+      ${cfg.google ? `<button class="btn" id="google" type="button">Continue with Google</button>` : ''}
       ${cfg.dev_login ? `<form id="login" style="display:grid;gap:16px">
         ${cfg.google ? '<p class="hint">Testing sign-in</p>' : ''}
         <div class="field"><label for="le">Email</label><input id="le" class="input" type="email" required autocomplete="email" placeholder="you@company.com"></div>
@@ -148,39 +148,16 @@ async function loginView() {
       ${!cfg.google && !cfg.dev_login ? '<p class="muted">Sign-in is not configured yet.</p>' : ''}
       <a href="#/" class="hint">Back to home</a>
     </div></main></div>`;
-  if (cfg.google) initGoogleButton(cfg.google.clientId);
+  window.__google = cfg.google;
 }
 
-let gisLoaded = null;
-function loadGis() {
-  if (gisLoaded) return gisLoaded;
-  gisLoaded = new Promise((resolve, reject) => {
-    if (window.google?.accounts?.id) return resolve();
-    const s = document.createElement('script');
-    s.src = 'https://accounts.google.com/gsi/client';
-    s.async = true; s.defer = true;
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error('Could not load Google sign-in. Check your connection and try again.'));
-    document.head.appendChild(s);
-  });
-  return gisLoaded;
-}
-async function initGoogleButton(clientId) {
-  try {
-    await loadGis();
-    window.google.accounts.id.initialize({
-      client_id: clientId,
-      callback: async (resp) => {
-        try { await startSession(await api('/auth/google', { method: 'POST', body: { idToken: resp.credential } })); }
-        catch (e) { $('#lerr').innerHTML = alertBox('err', e.message || 'Google sign-in did not complete. Try again.'); }
-      },
-    });
-    const el = $('#gbtn');
-    if (el) window.google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', width: 280 });
-  } catch (e) {
-    const el = $('#gbtn');
-    if (el) el.outerHTML = alertBox('err', e.message || 'Google sign-in did not load.');
-  }
+async function googleSignIn(cfg) {
+  const V = '10.14.1';
+  const { initializeApp } = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`);
+  const { getAuth, GoogleAuthProvider, signInWithPopup } = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-auth.js`);
+  const auth = getAuth(initializeApp(cfg));
+  const cred = await signInWithPopup(auth, new GoogleAuthProvider());
+  return cred.user.getIdToken();
 }
 
 function shell(active, inner, title) {
@@ -612,6 +589,12 @@ document.addEventListener('click', async (ev) => {
   const t = ev.target.closest('button, a');
   if (!t) return;
   if (t.id === 'out') return signOut();
+  if (t.id === 'google') {
+    t.disabled = true;
+    try { const idToken = await googleSignIn(window.__google); await startSession(await api('/auth/google', { method: 'POST', body: { idToken } })); }
+    catch (e) { t.disabled = false; $('#lerr').innerHTML = alertBox('err', e.message || 'Google sign-in did not complete. Try again.'); }
+    return;
+  }
   if (t.dataset.bill) { billing = t.dataset.bill; document.querySelectorAll('[data-bill]').forEach((b) => b.setAttribute('aria-pressed', b === t)); $('#plans').innerHTML = plansHtml(); return; }
   if (t.id === 'menu') { const s = $('#side'); const open = s.classList.toggle('open'); t.setAttribute('aria-expanded', open); return; }
   if (t.id === 'dlkey') {

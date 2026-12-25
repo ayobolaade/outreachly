@@ -14,5 +14,7 @@ services:
         generateValue: true
       - key: ADMIN_EMAILS
         value: olu.adedayolive@gmail.com
-      - key: GOOGLE_CLIENT_ID
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CONFIG_JSON
         sync: false
