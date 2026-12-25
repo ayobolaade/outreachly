@@ -407,7 +407,7 @@ async function settingsView(msg = '') {
       <div id="rcerr"></div><button class="btn" type="submit">Redeem key</button></form>`, 'Settings');
 }
 
-async function adminView(editing = '', editPlan = null, issued = null, newApiKey = null) {
+async function adminView(editing = '', editPlan = null, issued = null, newApiKey = null, onboarded = null) {
   const [{ totals: t, customers }, { admins }, { plans }, { keys }, { keys: apiKeys }] = await Promise.all([api('/admin/overview'), api('/admin/admins'), api('/admin/plans'), api('/admin/keys'), api('/admin/api-keys')]);
   shell('admin', `
     <div class="page-head"><div><h1 class="h1">Admin console</h1><p class="muted">Platform overview and who can administer it.</p></div></div>
@@ -486,6 +486,17 @@ async function adminView(editing = '', editPlan = null, issued = null, newApiKey
       ${apiKeys.length ? `<div class="wrap" role="region" aria-label="Developer API keys" tabindex="0"><table><thead><tr><th scope="col">Label</th><th scope="col">Key</th><th scope="col">Customer</th><th scope="col">Status</th><th scope="col">Last used</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${
         apiKeys.map((k) => `<tr><td>${esc(k.label)}</td><td><code>out_live_····${esc(k.hint)}</code></td><td>${esc(k.customer_email)}</td><td>${k.status === 'active' ? '<span class="badge b-success">' + ICON.check + ' Active</span>' : '<span class="badge b-danger">' + ICON.alert + ' Revoked</span>'}</td><td class="subtle">${k.last_used_at ? new Date(k.last_used_at).toLocaleDateString('en-NG') : 'Never'}</td><td class="num">${k.status === 'active' ? `<button class="btn ghost sm" data-act="apikey-revoke" data-id="${k.id}" aria-label="Revoke ${esc(k.label)}">Revoke</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="subtle">No developer API keys yet.</p>'}
     </section>
+    <section class="card"><h2 class="h3">Onboard a customer</h2>
+      <p class="muted">Switch on a customer's plan and channel access right away — no key to generate, nothing for them to redeem. They just sign in with the Google email you enter here.</p>
+      ${onboarded ? `<div class="alert ok" role="status">${ICON.check}<div><p>${onboarded.created ? 'Account created' : 'Existing account updated'} for ${esc(onboarded.email)}${onboarded.plan ? ` on the ${esc(onboarded.plan)} plan` : ''}.</p><p style="margin-top:8px">Tell them: sign in at <code>${esc(location.origin)}/#/signin</code> with <code>${esc(onboarded.email)}</code> — their access is already active.</p></div></div>` : ''}
+      <form id="onboardc" style="display:grid;gap:16px">
+        <div class="two"><div class="field"><label for="oce">Customer's Google email</label><input id="oce" class="input" type="email" required placeholder="folake@example.com"></div>
+        <div class="field"><label for="ocn">Name (optional)</label><input id="ocn" class="input" maxlength="120" placeholder="Folake Ade"></div></div>
+        <div class="two"><div class="field"><label for="ocp">Plan</label><select id="ocp"><option value="">No plan</option>${plans.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
+        <div class="field"><label for="ocd">Days of access</label><input id="ocd" class="input" type="number" min="1" max="3650" required value="30"></div></div>
+        <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="label" style="margin-bottom:6px">Access to</legend><div class="row"><label class="check"><input id="ocw" type="checkbox" checked><span>WhatsApp</span></label><label class="check"><input id="ocem" type="checkbox" checked><span>Email</span></label></div></fieldset>
+        <div id="ocerr"></div><div class="row"><button class="btn" type="submit">Add customer</button></div></form>
+    </section>
     <section><h2 class="h3" style="margin-bottom:16px">Customers</h2>${customers.length ? `<div class="wrap" role="region" aria-label="Customers" tabindex="0"><table><thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col" class="num">Contacts</th><th scope="col" class="num">Campaigns</th><th scope="col" class="num">Sent</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${
       customers.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.email)}</td><td class="num">${fmt(c.contacts)}</td><td class="num">${fmt(c.campaigns)}</td><td class="num">${fmt(c.sent)}</td><td class="num"><button class="btn ghost sm" data-act="customer-del" data-id="${c.id}" data-email="${esc(c.email)}" aria-label="Delete ${esc(c.email)}">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="wrap"><div class="empty"><p>No customers have signed in yet.</p></div></div>'}</section>`, 'Admin console');
   const extra = await EM.adminHtml();
@@ -551,6 +562,10 @@ document.addEventListener('submit', async (ev) => {
     } else if (f === 'addadm') {
       await api('/admin/admins', { method: 'POST', body: { email: val('na') } });
       await adminView(); say('Administrator added');
+    } else if (f === 'onboardc') {
+      const channels = [$('#ocw').checked && 'whatsapp', $('#ocem').checked && 'email'].filter(Boolean);
+      const r = await api('/admin/customers', { method: 'POST', body: { email: val('oce'), name: val('ocn'), plan_id: val('ocp') || null, days: Number(val('ocd')), channels } });
+      await adminView('', null, null, null, r); say(r.created ? 'Customer added' : 'Customer updated');
     } else if (f === 'editadm') {
       await api('/admin/admins/' + encodeURIComponent(ev.target.dataset.from), { method: 'PUT', body: { email: val('ee') } });
       await adminView(); say('Administrator updated');
@@ -592,7 +607,7 @@ document.addEventListener('submit', async (ev) => {
       $('#main').insertAdjacentHTML('afterbegin', alertBox('ok', `${r.added} added, ${r.duplicates} already existed, ${r.invalid} skipped as invalid.`));
     }
   } catch (e) {
-    const target = { login: 'lerr', newc: 'cerr', editc: 'cerr', blocklistf: 'blerr', addc: 'aerr', groupf: 'gerr', keyf: 'kerr', keyimpf: 'kierr', apikeyf: 'akerr', redeemf: 'rcerr', rulef: 'rerr', impc: 'ierr', addadm: 'adderr', editadm: 'amsg', planf: 'perr' }[f];
+    const target = { login: 'lerr', newc: 'cerr', editc: 'cerr', blocklistf: 'blerr', addc: 'aerr', groupf: 'gerr', keyf: 'kerr', keyimpf: 'kierr', apikeyf: 'akerr', redeemf: 'rcerr', rulef: 'rerr', impc: 'ierr', addadm: 'adderr', editadm: 'amsg', planf: 'perr', onboardc: 'ocerr' }[f];
     if (target) showErr(target, e);
     if (btn) btn.disabled = false;
   }

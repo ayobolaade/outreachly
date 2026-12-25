@@ -251,6 +251,25 @@ test('admin console: customers are refused, admins can list, add, edit and remov
   assert.equal((await call('/api/v1/admin/admins', { tok: temp })).status, 403);
 });
 
+test('admin: onboard a customer directly, no key to generate or redeem', async () => {
+  const adm = await adminToken();
+  assert.equal((await call('/api/v1/admin/customers', { method: 'POST', body: { email: 'new1@example.com' } })).status, 403);  // customers cannot
+  assert.equal((await call('/api/v1/admin/customers', { method: 'POST', tok: adm, body: {} })).status, 400);                   // email required
+  assert.equal((await call('/api/v1/admin/customers', { method: 'POST', tok: adm, body: { email: 'ayobola.adedayo@gmail.com' } })).status, 400); // can't onboard an admin as a customer
+  const made = await call('/api/v1/admin/customers', { method: 'POST', tok: adm, body: { email: 'Onboarded@Example.com', name: 'Yemi', plan_id: 1, days: 30 } });
+  assert.equal(made.status, 200);
+  assert.deepEqual({ created: made.json.created, plan: made.json.plan }, { created: true, plan: 'Starter' });
+  // the account is live immediately — signing in with that Google email picks up the plan and access, no key
+  const tok = (await call('/api/v1/auth/google', { method: 'POST', tok: null, body: { idToken: mkToken(good({ email: 'onboarded@example.com', sub: 'u-onboarded' })) } })).json.token;
+  const me = (await call('/api/v1/auth/me', { tok })).json.user;
+  assert.equal(me.plan, 'Starter');
+  assert.ok(me.whatsapp_until > clock && me.email_until > clock);
+  // onboarding the same email again updates the existing account instead of creating a second one
+  const again = await call('/api/v1/admin/customers', { method: 'POST', tok: adm, body: { email: 'onboarded@example.com', plan_id: 2, days: 10, channels: ['email'] } });
+  assert.equal(again.json.created, false);
+  assert.equal(again.json.id, made.json.id);
+});
+
 test('channel dashboard: totals, pace and 14-day history for WhatsApp', async () => {
   const r = await call('/api/v1/channels/whatsapp/summary');
   assert.equal(r.status, 200);

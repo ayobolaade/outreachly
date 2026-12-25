@@ -172,6 +172,33 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
     return { ok: true };
   });
 
+  // Onboard a customer directly: creates (or updates) their account and switches on their plan and
+  // channel access immediately, no key to generate or redeem. They just sign in with that Google email.
+  route('POST', '/api/v1/admin/customers', 'admin', ({ body }) => {
+    const email = normalizeEmail(body.email);
+    if (!email) throw bad("Enter the customer's email address.");
+    if (db.prepare('SELECT 1 x FROM admin_emails WHERE email = ?').get(email)) throw bad('That email is already an administrator, not a customer.');
+    const name = String(body.name ?? '').trim().slice(0, 120);
+    const plan = body.plan_id ? db.prepare('SELECT id, name FROM plans WHERE id = ?').get(Number(body.plan_id)) : null;
+    if (body.plan_id && !plan) throw bad('Choose one of your plans.');
+    const days = Math.max(1, Math.min(3650, Number(body.days) || 30));
+    const chans = (Array.isArray(body.channels) ? body.channels : ['whatsapp', 'email']).filter((c) => c === 'whatsapp' || c === 'email');
+    if (!chans.length) throw bad('Give them access to at least one channel.');
+    const t = now(), until = t + days * 86400000;
+    const created = !db.prepare('SELECT 1 x FROM users WHERE email = ?').get(email);
+    const result = tx(db, () => {
+      if (created) db.prepare("INSERT INTO users (email, name, role, created_at) VALUES (?,?,'customer',?)").run(email, name || email.split('@')[0], t);
+      const u = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+      if (name) db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, u.id);
+      const wa = chans.includes('whatsapp') ? Math.max(until, u.whatsapp_until ?? 0) : u.whatsapp_until ?? null;
+      const em = chans.includes('email') ? Math.max(until, u.email_until ?? 0) : u.email_until ?? null;
+      db.prepare('UPDATE users SET plan_id = COALESCE(?, plan_id), plan_expires_at = ?, whatsapp_until = ?, email_until = ? WHERE id = ?')
+        .run(plan?.id ?? null, Math.max(wa ?? 0, em ?? 0), wa, em, u.id);
+      return { id: u.id };
+    });
+    return { id: result.id, email, created, plan: plan?.name ?? null, days, channels: chans };
+  });
+
   // Permanently delete a customer account: their own data only, never another admin's.
   route('DELETE', '/api/v1/admin/customers/(\\d+)', 'admin', ({ params }) => {
     const id = Number(params[0]);
