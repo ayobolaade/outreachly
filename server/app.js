@@ -919,7 +919,12 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
           if (rel === '/index.html') {
             data = Buffer.from(data.toString('utf8').replace('src="/app.js"', `src="/app.js?v=${await getAppJsVersion()}"`));
           }
-          res.writeHead(200, { ...HEADERS, 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' });
+          // Every deploy restarts this process, but our host's CDN caches these files at the edge for
+          // hours regardless of that restart (see getAppJsVersion above) — so without this header, a
+          // visitor (or anything else fetching these URLs directly, bare query string or not) can be
+          // served code from hours or days ago with no sign anything is wrong. no-cache forces a
+          // revalidation check on every request instead of trusting a cached copy blindly.
+          res.writeHead(200, { ...HEADERS, 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache, must-revalidate' });
           return res.end(data);
         } catch { /* fall through to 404 */ }
       }
