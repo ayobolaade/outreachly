@@ -83,7 +83,7 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
   // config route (which would otherwise look, from the browser, exactly like Google being unset at
   // all — the single most confusing failure mode here, so it gets a named, visible error instead).
   const parseGoogleConfig = () => {
-    if (!env.FIREBASE_CONFIG_JSON) return { value: null, error: null };
+    if (!env.FIREBASE_CONFIG_JSON) return { value: null, error: 'FIREBASE_CONFIG_JSON is not set in this environment. Add it under your host\'s Environment Variables and restart.' };
     try {
       const value = JSON.parse(env.FIREBASE_CONFIG_JSON);
       if (!value || typeof value !== 'object' || !value.apiKey || !value.appId) {

@@ -30,6 +30,7 @@ after(() => server.close());
 test('config reports dev_login available when Google is not configured, even in production', async () => {
   const r = await call('/api/v1/config');
   assert.equal(r.json.google, null);
+  assert.match(r.json.google_error, /not set/);
 });
 
 test('an admin email can use dev-login while Google sign-in is not yet configured', async () => {
