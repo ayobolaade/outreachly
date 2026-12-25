@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { randomBytes } from 'node:crypto';
 import { DEFAULTS, effectiveSettings } from './limits.js';
 import { migrateEmail } from './email/schema.js';
 
@@ -22,9 +23,13 @@ CREATE TABLE IF NOT EXISTS license_keys (
   email TEXT, status TEXT NOT NULL DEFAULT 'unused', created_by TEXT, created_at INTEGER NOT NULL,
   emailed_at INTEGER, email_error TEXT, redeemed_by INTEGER, redeemed_at INTEGER);
 CREATE TABLE IF NOT EXISTS user_settings (user_id INTEGER PRIMARY KEY REFERENCES users(id), json TEXT NOT NULL);
+-- WhatsApp and email contacts are two separate address books, never one shared record: a person
+-- imported for WhatsApp and the same person imported for email become two distinct rows, each with
+-- only the one field (phone or email) its channel uses. "channel" says which book a row belongs to.
 CREATE TABLE IF NOT EXISTS contacts (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
   name TEXT NOT NULL DEFAULT '', phone TEXT, email TEXT,
+  channel TEXT NOT NULL DEFAULT 'whatsapp' CHECK (channel IN ('whatsapp','email')),
   opted_in INTEGER NOT NULL DEFAULT 0, consent_source TEXT, consent_at INTEGER,
   opted_out_at INTEGER, unsub_token TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS contacts_user_phone ON contacts(user_id, phone) WHERE phone IS NOT NULL;
@@ -80,7 +85,29 @@ export function openDb(file = ':memory:') {
   if (!has('campaigns', 'scheduled_at')) db.exec('ALTER TABLE campaigns ADD COLUMN scheduled_at INTEGER');
   if (!has('contacts', 'wa_blocked')) db.exec('ALTER TABLE contacts ADD COLUMN wa_blocked INTEGER NOT NULL DEFAULT 0');
   migrateEmail(db);
+  if (!has('contacts', 'channel')) splitContactsByChannel(db);
   return db;
+}
+
+/**
+ * One-time migration: contacts used to be one shared record per person, with phone for WhatsApp and
+ * email for email sitting on the same row. Splitting them into two address books means a contact who
+ * had both becomes two rows — this runs once, the moment the "channel" column is first added, to turn
+ * existing shared rows into that shape without losing anyone or any history (messages still point at
+ * whichever contact row they were actually sent to, by id, so this never touches past sends).
+ */
+function splitContactsByChannel(db) {
+  db.exec("ALTER TABLE contacts ADD COLUMN channel TEXT NOT NULL DEFAULT 'whatsapp'");
+  db.exec("UPDATE contacts SET channel = 'email' WHERE phone IS NULL AND email IS NOT NULL");
+  const dual = db.prepare('SELECT * FROM contacts WHERE phone IS NOT NULL AND email IS NOT NULL').all();
+  if (!dual.length) return;
+  const cols = ['user_id', 'name', 'email', 'opted_in', 'consent_source', 'consent_at', 'opted_out_at', 'unsub_token', 'created_at', 'group_id', 'company', 'tags', 'custom', 'birthday', 'anniversary', 'email_status', 'email_verified_at', 'source'];
+  const ins = db.prepare(`INSERT INTO contacts (${cols.join(', ')}, channel) VALUES (${cols.map(() => '?').join(', ')}, 'email')`);
+  const clearEmail = db.prepare("UPDATE contacts SET email = NULL, email_status = NULL, email_verified_at = NULL WHERE id = ?");
+  for (const c of dual) {
+    clearEmail.run(c.id); // free up the (user_id, email) slot before inserting the split-off row
+    ins.run(...cols.map((k) => (k === 'unsub_token' ? randomBytes(16).toString('hex') : c[k])));
+  }
 }
 
 export function tx(db, fn) {

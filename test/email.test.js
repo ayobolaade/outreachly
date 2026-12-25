@@ -435,7 +435,7 @@ test('plan caps: monthly emails, and managed sending with a cheaper enterprise r
 
 test('audience and import: tags, segments, custom fields, error report', async () => {
   db.prepare('DELETE FROM email_recipients').run(); db.prepare('DELETE FROM email_campaigns').run(); db.prepare('DELETE FROM contacts').run(); db.prepare('DELETE FROM email_suppressions').run();
-  const imp = await call('/api/v1/contacts/import', { method: 'POST', body: { consent: true, csv: 'name,email,company,tags,plan\nAda Eze,ada@seg.test,Acme,vip;lagos,Gold\nBola Ade,bola@seg.test,Zed,lagos,Basic\nBad,notmail,,,\n' } });
+  const imp = await call('/api/v1/contacts/import', { method: 'POST', body: { channel: 'email', consent: true, csv: 'name,email,company,tags,plan\nAda Eze,ada@seg.test,Acme,vip;lagos,Gold\nBola Ade,bola@seg.test,Zed,lagos,Basic\nBad,notmail,,,\n' } });
   assert.equal(imp.json.added, 2); assert.equal(imp.json.invalid, 1); assert.equal(imp.json.errors[0].line, 4);
   const seg = (await call('/api/v1/email/segments', { method: 'POST', body: { name: 'VIPs', filter: { tags: ['vip'] } } })).json.id;
   assert.equal((await call('/api/v1/email/segments')).json.segments[0].count, 1);

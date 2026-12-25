@@ -35,7 +35,7 @@ before(async () => {
   token = (await call('/api/v1/auth/dev-login', { method: 'POST', tok: null, body: { email: 'ada@example.com', name: 'Ada' } })).json.token;
   const idToken = mkToken({ aud: 'outreachly-test', iss: 'https://securetoken.google.com/outreachly-test', sub: 'admin1', email: 'admin@outreachly.test', email_verified: true, name: 'Admin', iat: Math.floor(clock / 1000) - 5, exp: Math.floor(clock / 1000) + 3600 });
   adminTok = (await call('/api/v1/auth/google', { method: 'POST', tok: null, body: { idToken } })).json.token;
-  await call('/api/v1/contacts', { method: 'POST', body: { name: 'Folake', phone: '08031234567', opted_in: true } });
+  await call('/api/v1/contacts', { method: 'POST', body: { channel: 'whatsapp', name: 'Folake', phone: '08031234567', opted_in: true } });
   await call('/api/v1/groups', { method: 'POST', body: { name: 'VIP' } });
 });
 after(() => server.close());

@@ -223,32 +223,38 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
     return { ok: true };
   });
 
-  // ---- contacts
-  route('GET', '/api/v1/contacts', true, ({ user }) => ({
-    contacts: db.prepare('SELECT id, name, phone, email, opted_in, consent_source, opted_out_at, created_at, group_id, wa_blocked FROM contacts WHERE user_id = ? ORDER BY id DESC LIMIT 1000').all(user.id),
+  // ---- contacts: two separate address books, never one shared record. A row's "channel" says which
+  // book it's in, and it only ever carries the one field (phone or email) that channel uses — the other
+  // is always null, even if a caller supplies it. Importing the same person for both channels makes two
+  // rows, not one updated row; that's the point, not a bug.
+  const CHANNELS = ['whatsapp', 'email'];
+  const readChannel = (v) => (CHANNELS.includes(v) ? v : (() => { throw bad('Choose whatsapp or email.'); })());
+  route('GET', '/api/v1/contacts', true, ({ user, query }) => ({
+    contacts: db.prepare('SELECT id, name, phone, email, opted_in, consent_source, opted_out_at, created_at, group_id, wa_blocked FROM contacts WHERE user_id = ? AND channel = ? ORDER BY id DESC LIMIT 1000').all(user.id, readChannel(query.get('channel'))),
   }));
-  const insertContact = (user, { name, phone, email, optedIn, source, groupId = null }) => {
-    const p = phone ? normalizePhone(phone) : null;
-    const e = email ? normalizeEmail(email) : null;
-    if (phone && !p) throw bad('That phone number is not valid. Include the country code, for example +234 803 123 4567.');
-    if (email && !e) throw bad('That email address is not valid.');
-    if (!p && !e) throw bad('Add a phone number or an email address.');
+  const insertContact = (user, { channel, name, phone, email, optedIn, source, groupId = null }) => {
+    readChannel(channel);
+    const p = channel === 'whatsapp' && phone ? normalizePhone(phone) : null;
+    const e = channel === 'email' && email ? normalizeEmail(email) : null;
+    if (channel === 'whatsapp' && phone && !p) throw bad('That phone number is not valid. Include the country code, for example +234 803 123 4567.');
+    if (channel === 'email' && email && !e) throw bad('That email address is not valid.');
+    if (!p && !e) throw bad(channel === 'whatsapp' ? 'Add a phone number.' : 'Add an email address.');
     const cap = quota(user).contacts;
     const have = db.prepare('SELECT COUNT(*) n FROM contacts WHERE user_id = ?').get(user.id).n;
     if (have >= cap) throw new HttpError(402, `You have reached your plan's ${cap.toLocaleString('en-NG')} contacts. Upgrade your plan to add more.`);
     const t = now();
     try {
-      const r = db.prepare('INSERT INTO contacts (user_id, name, phone, email, opted_in, consent_source, consent_at, unsub_token, created_at, group_id) VALUES (?,?,?,?,?,?,?,?,?,?)')
-        .run(user.id, String(name ?? '').trim().slice(0, 120), p, e, optedIn ? 1 : 0, optedIn ? source : null, optedIn ? t : null, newToken(), t, groupId);
+      const r = db.prepare('INSERT INTO contacts (user_id, name, phone, email, channel, opted_in, consent_source, consent_at, unsub_token, created_at, group_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+        .run(user.id, String(name ?? '').trim().slice(0, 120), p, e, channel, optedIn ? 1 : 0, optedIn ? source : null, optedIn ? t : null, newToken(), t, groupId);
       return Number(r.lastInsertRowid);
     } catch (err) {
-      if (String(err.message).includes('UNIQUE')) throw new HttpError(409, 'A contact with that phone number or email already exists.');
+      if (String(err.message).includes('UNIQUE')) throw new HttpError(409, `A ${channel === 'whatsapp' ? 'WhatsApp contact with that number' : 'contact with that email address'} already exists.`);
       throw err;
     }
   };
   route('POST', '/api/v1/contacts', true, ({ user, body }) => ({ id: insertContact(user, { ...body, optedIn: body.opted_in === true, source: 'manual' }) }));
   route('PUT', '/api/v1/contacts/(\\d+)/block', true, ({ user, params, body }) => {
-    const r = db.prepare('UPDATE contacts SET wa_blocked = ? WHERE id = ? AND user_id = ?').run(body.blocked ? 1 : 0, Number(params[0]), user.id);
+    const r = db.prepare("UPDATE contacts SET wa_blocked = ? WHERE id = ? AND user_id = ? AND channel = 'whatsapp'").run(body.blocked ? 1 : 0, Number(params[0]), user.id);
     if (!r.changes) throw new HttpError(404, 'Contact not found.');
     return { ok: true };
   });
@@ -257,7 +263,7 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
     const nums = String(body.numbers ?? '').split(/[\s,;]+/).map((n) => normalizePhone(n)).filter(Boolean);
     if (!nums.length) throw bad('Enter at least one WhatsApp number.');
     let blocked = 0;
-    const upd = db.prepare('UPDATE contacts SET wa_blocked = 1 WHERE user_id = ? AND phone = ?');
+    const upd = db.prepare("UPDATE contacts SET wa_blocked = 1 WHERE user_id = ? AND phone = ? AND channel = 'whatsapp'");
     for (const n of nums) { if (upd.run(user.id, n).changes) blocked++; }
     return { blocked, total: nums.length };
   });
@@ -270,13 +276,14 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
     return { ok: true };
   });
   route('POST', '/api/v1/contacts/import', true, ({ user, body }) => {
+    const channel = readChannel(body.channel);
     if (body.consent !== true) throw bad('Confirm that everyone in this file agreed to receive your messages.');
     const rows = parseCsv(String(body.csv ?? '').slice(0, 2_000_000));
     if (!rows.length) throw bad('The file is empty.');
     const head = rows[0].map((h) => h.trim().toLowerCase());
     const hasHeader = head.some((h) => ['name', 'phone', 'email'].includes(h));
     const idx = (k, dflt) => (hasHeader ? head.indexOf(k) : dflt);
-    const [iN, iP, iE] = [idx('name', 0), idx('phone', 1), idx('email', 2)];
+    const [iN, iV] = [idx('name', 0), idx(channel === 'whatsapp' ? 'phone' : 'email', 1)];
     const known = ['name', 'phone', 'email', 'company', 'tags', 'birthday', 'anniversary'];
     const iExtra = Object.fromEntries(['company', 'tags', 'birthday', 'anniversary'].map((k) => [k, hasHeader ? head.indexOf(k) : -1]));
     const iCustom = hasHeader ? head.map((h, i) => [h, i]).filter(([h]) => h && !known.includes(h)) : [];
@@ -290,7 +297,9 @@ export function createApp({ db, providers, now = () => Date.now(), env = process
         line++;
         if (overLimit) { overLimit++; continue; }
         try {
-          const id = insertContact(user, { name: row[iN], phone: row[iP]?.trim() || null, email: row[iE]?.trim() || null, optedIn: true, source: 'import', groupId });
+          // Only the field this channel's book uses is ever read from the row, even if the file has
+          // both columns (e.g. a combined export) — the other channel's field never leaks across.
+          const id = insertContact(user, { channel, name: row[iN], phone: channel === 'whatsapp' ? row[iV]?.trim() || null : null, email: channel === 'email' ? row[iV]?.trim() || null : null, optedIn: true, source: 'import', groupId });
           const custom = Object.fromEntries(iCustom.map(([h, i]) => [h.replace(/[^\w]/g, '_').slice(0, 40), String(row[i] ?? '').trim().slice(0, 200)]).filter(([, v]) => v));
           const get = (k) => (iExtra[k] >= 0 ? String(row[iExtra[k]] ?? '').trim() : '');
           const tags = get('tags').split(/[;,|]/).map((t) => t.trim().toLowerCase().replace(/[^\w -]/g, '')).filter(Boolean).slice(0, 20).join(',');

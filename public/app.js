@@ -172,7 +172,8 @@ function shell(active, inner, title) {
         ${link('dashboard', 'dashboard', 'dash', 'Dashboard')}
         ${link('whatsapp', 'whatsapp', 'wa', 'WhatsApp broadcasts')}
         ${link('email', 'email', 'mail', 'Email campaigns')}
-        ${link('contacts', 'contacts', 'users', 'Contacts')}
+        ${link('contacts/whatsapp', 'contacts-whatsapp', 'users', 'WhatsApp contacts')}
+        ${link('contacts/email', 'contacts-email', 'users', 'Email contacts')}
         ${link('settings', 'settings', 'gear', 'Settings')}
         ${me?.role === 'admin' ? `<div class="sec">Administration</div>${link('admin', 'admin', 'shield', 'Admin console')}` : ''}
         <div class="grow"></div>
@@ -347,33 +348,38 @@ async function campaignView(id) {
       messages.map((m) => `<tr><td>${esc(m.name || 'No name')}</td><td>${esc(wa ? m.phone : m.email)}</td><td>${badge(m.status)}${m.error ? `<div class="hint">${esc(m.error)}</div>` : ''}</td><td class="subtle">${esc(when(m.sent_at))}</td></tr>`).join('')}</tbody></table></div>` : `<div class="wrap"><div class="empty"><p>Messages appear here once the campaign starts.</p></div></div>`}</section>`, c.name);
 }
 
-async function contactsView() {
-  const [{ contacts }, { groups }] = await Promise.all([api('/contacts'), api('/groups')]);
+// WhatsApp contacts and email contacts are two separate address books (separate pages, separate
+// imports, separate tables) — a person on both channels is two distinct rows, never one shared record.
+let contactsChannel = 'whatsapp';
+async function contactsView(channel = 'whatsapp') {
+  contactsChannel = channel;
+  const wa = channel === 'whatsapp';
+  const [{ contacts }, { groups }] = await Promise.all([api('/contacts?channel=' + channel), api('/groups')]);
   const gsel = (id, cur) => `<select id="${id}">${'<option value="">No group</option>'}${groups.map((g) => `<option value="${g.id}"${g.id === cur ? ' selected' : ''}>${esc(g.name)}</option>`).join('')}</select>`;
-  shell('contacts', `
-    <div class="page-head"><div><h1 class="h1">Contacts</h1><p class="muted">Only people who agreed to hear from you can be messaged.</p></div></div>
+  shell('contacts-' + channel, `
+    <div class="page-head"><div><h1 class="h1">${wa ? 'WhatsApp contacts' : 'Email contacts'}</h1><p class="muted">Only people who agreed to hear from you can be messaged. ${wa ? 'This list is separate from your email contacts.' : 'This list is separate from your WhatsApp contacts.'}</p></div></div>
     <div class="two">
-      <form id="addc" class="card"><h2 class="h3">Add a contact</h2>
+      <form id="addc" class="card" data-channel="${channel}"><h2 class="h3">Add a contact</h2>
         <div class="field"><label for="an">Name</label><input id="an" class="input" maxlength="120"></div>
-        <div class="field"><label for="ap">WhatsApp number</label><div class="row" style="gap:8px"><label class="sr" for="apc">Country</label><select id="apc" style="flex:0 0 auto;max-width:160px">${countryOptions()}</select><input id="ap" class="input" inputmode="tel" placeholder="803 123 4567" style="flex:1"></div></div>
-        <div class="field"><label for="ae">Email</label><input id="ae" class="input" type="email"></div>
+        ${wa ? `<div class="field"><label for="ap">WhatsApp number</label><div class="row" style="gap:8px"><label class="sr" for="apc">Country</label><select id="apc" style="flex:0 0 auto;max-width:160px">${countryOptions()}</select><input id="ap" class="input" inputmode="tel" placeholder="803 123 4567" style="flex:1"></div></div>`
+          : `<div class="field"><label for="ae">Email</label><input id="ae" class="input" type="email"></div>`}
         ${groups.length ? `<div class="field"><label for="ag">Group</label>${gsel('ag', null)}</div>` : ''}
         <label class="check"><input type="checkbox" id="ao"><span>This person agreed to receive messages from me</span></label>
         <div id="aerr"></div><button class="btn" type="submit">Add contact</button></form>
-      <form id="impc" class="card"><h2 class="h3">Import from a file</h2>
-        <div class="field"><label for="icf">Upload a CSV file</label><input id="icf" class="input" type="file" accept=".csv,text/csv,text/plain"><span class="hint" id="icfs">Columns: name, phone, email. You can also paste rows below.</span></div>
-        <div class="field"><label for="ic">Or paste CSV rows</label><textarea id="ic" placeholder="name,phone,email&#10;Tolu Bakare,0803 123 4567,tolu@example.com"></textarea><span class="hint">Numbers starting with 0 are read as Nigerian numbers.</span></div>
+      <form id="impc" class="card" data-channel="${channel}"><h2 class="h3">Import from a file</h2>
+        <div class="field"><label for="icf">Upload a CSV file</label><input id="icf" class="input" type="file" accept=".csv,text/csv,text/plain"><span class="hint" id="icfs">Columns: name, ${wa ? 'phone' : 'email'}. You can also paste rows below.</span></div>
+        <div class="field"><label for="ic">Or paste CSV rows</label><textarea id="ic" placeholder="${wa ? 'name,phone&#10;Tolu Bakare,0803 123 4567' : 'name,email&#10;Tolu Bakare,tolu@example.com'}"></textarea>${wa ? '<span class="hint">Numbers starting with 0 are read as Nigerian numbers.</span>' : ''}</div>
         ${groups.length ? `<div class="field"><label for="ig">Add to group</label>${gsel('ig', null)}</div>` : ''}
         <label class="check"><input type="checkbox" id="icon"><span>Everyone in this list agreed to receive messages from me</span></label>
         <div id="ierr"></div><button class="btn secondary" type="submit">Import contacts</button></form>
     </div>
-    <form id="blocklistf" class="card"><h2 class="h3">WhatsApp block list</h2>
+    ${wa ? `<form id="blocklistf" class="card"><h2 class="h3">WhatsApp block list</h2>
       <p class="muted">Numbers here never receive a WhatsApp broadcast, even if they've opted in. Use this for numbers that complained or that you simply don't want to message.</p>
       <div class="field"><label for="blnums">Numbers to block, one per line</label><textarea id="blnums" placeholder="0803 123 4567"></textarea></div>
-      <div id="blerr"></div><button class="btn secondary" type="submit">Block numbers</button></form>
-    ${contacts.length ? `<div class="wrap" role="region" aria-label="Contacts" tabindex="0"><table><thead><tr><th scope="col">Name</th><th scope="col">WhatsApp</th><th scope="col">Email</th><th scope="col">Consent</th>${groups.length ? '<th scope="col">Group</th>' : ''}<th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${
-      contacts.map((c) => `<tr><td>${esc(c.name || 'No name')}</td><td>${esc(c.phone)}${c.wa_blocked ? ' <span class="badge b-danger">Blocked</span>' : ''}</td><td>${esc(c.email)}</td><td>${c.opted_out_at ? '<span class="badge b-danger">' + ICON.alert + ' Opted out</span>' : c.opted_in ? '<span class="badge b-success">' + ICON.check + ' Opted in</span>' : '<span class="badge b-warning">' + ICON.pause + ' No consent</span>'}</td>${groups.length ? `<td><label class="sr" for="g${c.id}">Group for ${esc(c.name || c.phone || c.email)}</label><select id="g${c.id}" class="cgroup" data-id="${c.id}">${'<option value="">No group</option>'}${groups.map((g) => `<option value="${g.id}"${g.id === c.group_id ? ' selected' : ''}>${esc(g.name)}</option>`).join('')}</select></td>` : ''}<td class="num">${c.phone ? `<button class="btn ghost sm" data-act="${c.wa_blocked ? 'wa-unblock' : 'wa-block'}" data-id="${c.id}">${c.wa_blocked ? 'Unblock' : 'Block'}</button>` : ''}<button class="btn ghost sm" data-act="del" data-id="${c.id}" aria-label="Delete ${esc(c.name || c.phone || c.email)}">Delete</button></td></tr>`).join('')}</tbody></table></div>`
-      : `<div class="wrap"><div class="empty"><p>No contacts yet. Add one or import a list to get started.</p></div></div>`}`, 'Contacts');
+      <div id="blerr"></div><button class="btn secondary" type="submit">Block numbers</button></form>` : ''}
+    ${contacts.length ? `<div class="wrap" role="region" aria-label="${wa ? 'WhatsApp contacts' : 'Email contacts'}" tabindex="0"><table><thead><tr><th scope="col">Name</th><th scope="col">${wa ? 'WhatsApp' : 'Email'}</th><th scope="col">Consent</th>${groups.length ? '<th scope="col">Group</th>' : ''}<th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${
+      contacts.map((c) => `<tr><td>${esc(c.name || 'No name')}</td><td>${esc(wa ? c.phone : c.email)}${wa && c.wa_blocked ? ' <span class="badge b-danger">Blocked</span>' : ''}</td><td>${c.opted_out_at ? '<span class="badge b-danger">' + ICON.alert + ' Opted out</span>' : c.opted_in ? '<span class="badge b-success">' + ICON.check + ' Opted in</span>' : '<span class="badge b-warning">' + ICON.pause + ' No consent</span>'}</td>${groups.length ? `<td><label class="sr" for="g${c.id}">Group for ${esc(c.name || c.phone || c.email)}</label><select id="g${c.id}" class="cgroup" data-id="${c.id}">${'<option value="">No group</option>'}${groups.map((g) => `<option value="${g.id}"${g.id === c.group_id ? ' selected' : ''}>${esc(g.name)}</option>`).join('')}</select></td>` : ''}<td class="num">${wa ? `<button class="btn ghost sm" data-act="${c.wa_blocked ? 'wa-unblock' : 'wa-block'}" data-id="${c.id}">${c.wa_blocked ? 'Unblock' : 'Block'}</button>` : ''}<button class="btn ghost sm" data-act="del" data-id="${c.id}" aria-label="Delete ${esc(c.name || c.phone || c.email)}">Delete</button></td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="wrap"><div class="empty"><p>No ${wa ? 'WhatsApp' : 'email'} contacts yet. Add one or import a list to get started.</p></div></div>`}`, wa ? 'WhatsApp contacts' : 'Email contacts');
 }
 
 function usageMeter(label, u) {
@@ -498,7 +504,7 @@ async function render() {
     else if (r === 'new' && (id === 'whatsapp' || id === 'email')) await newView(id, preGroup);
     else if (r === 'campaign' && /^\d+$/.test(id ?? '') && sub === 'edit') await editView(id);
     else if (r === 'campaign' && /^\d+$/.test(id ?? '')) await campaignView(id);
-    else if (r === 'contacts') await contactsView();
+    else if (r === 'contacts') await contactsView(id === 'email' ? 'email' : 'whatsapp');
     else if (r === 'settings') await settingsView();
     else if ((r === 'admin' || !r) && me.role === 'admin') await adminView();
     else await dashboardView();
@@ -537,7 +543,7 @@ document.addEventListener('submit', async (ev) => {
       else { await api('/campaigns/' + ev.target.dataset.id, { method: 'PUT', body }); location.hash = '#/campaign/' + ev.target.dataset.id; }
     } else if (f === 'blocklistf') {
       const r = await api('/contacts/block-list', { method: 'POST', body: { numbers: val('blnums') } });
-      await contactsView(); say(`${r.blocked} of ${r.total} numbers blocked from WhatsApp`);
+      await contactsView('whatsapp'); say(`${r.blocked} of ${r.total} numbers blocked from WhatsApp`);
     } else if (f === 'addadm') {
       await api('/admin/admins', { method: 'POST', body: { email: val('na') } });
       await adminView(); say('Administrator added');
@@ -570,12 +576,15 @@ document.addEventListener('submit', async (ev) => {
     } else if (f === 'rulef') {
       await api('/auto-replies', { method: 'POST', body: { keyword: val('rk'), reply: val('rr') } }); await autoReplyView(); say('Rule added');
     } else if (f === 'addc') {
-      const phone = withDialCode(val('ap'), val('apc'));
-      await api('/contacts', { method: 'POST', body: { name: val('an'), phone, email: val('ae') || null, opted_in: $('#ao').checked, group_id: val('ag') || null } });
-      await contactsView(); say('Contact added');
+      const channel = ev.target.dataset.channel ?? 'whatsapp';
+      const phone = channel === 'whatsapp' ? withDialCode(val('ap'), val('apc')) : null;
+      const email = channel === 'email' ? val('ae') : null;
+      await api('/contacts', { method: 'POST', body: { channel, name: val('an'), phone, email, opted_in: $('#ao').checked, group_id: val('ag') || null } });
+      await contactsView(channel); say('Contact added');
     } else if (f === 'impc') {
-      const r = await api('/contacts/import', { method: 'POST', body: { csv: val('ic'), consent: $('#icon').checked, group_id: val('ig') || null } });
-      await contactsView(); say(`${r.added} contacts added`);
+      const channel = ev.target.dataset.channel ?? 'whatsapp';
+      const r = await api('/contacts/import', { method: 'POST', body: { channel, csv: val('ic'), consent: $('#icon').checked, group_id: val('ig') || null } });
+      await contactsView(channel); say(`${r.added} contacts added`);
       $('#main').insertAdjacentHTML('afterbegin', alertBox('ok', `${r.added} added, ${r.duplicates} already existed, ${r.invalid} skipped as invalid.`));
     }
   } catch (e) {
@@ -622,7 +631,7 @@ document.addEventListener('click', async (ev) => {
       await campaignView(t.dataset.id);
     } else if (act === 'cancel-schedule') { await api(`/campaigns/${t.dataset.id}/cancel-schedule`, { method: 'POST' }); say('Schedule cancelled'); await campaignView(t.dataset.id); }
     else if (act === 'pause' || act === 'resume') { await api(`/campaigns/${t.dataset.id}/${act}`, { method: 'POST' }); say(act === 'pause' ? 'Campaign paused' : 'Campaign resumed'); await campaignView(t.dataset.id); }
-    else if (act === 'wa-block' || act === 'wa-unblock') { await api(`/contacts/${t.dataset.id}/block`, { method: 'PUT', body: { blocked: act === 'wa-block' } }); await contactsView(); say(act === 'wa-block' ? 'Blocked from WhatsApp' : 'Unblocked'); }
+    else if (act === 'wa-block' || act === 'wa-unblock') { await api(`/contacts/${t.dataset.id}/block`, { method: 'PUT', body: { blocked: act === 'wa-block' } }); await contactsView('whatsapp'); say(act === 'wa-block' ? 'Blocked from WhatsApp' : 'Unblocked'); }
     else if (act === 'adm-edit') { await adminView(t.dataset.email); $('#ee')?.focus(); }
     else if (act === 'plan-edit') { const { plans } = await api('/admin/plans'); await adminView('', plans.find((p) => String(p.id) === t.dataset.id)); $('#pn')?.focus(); }
     else if (act === 'plan-cancel') { await adminView(); }
@@ -634,7 +643,7 @@ document.addEventListener('click', async (ev) => {
     else if (act === 'apikey-revoke') { await api('/admin/api-keys/' + t.dataset.id, { method: 'DELETE' }); await adminView(); say('API key revoked'); }
     else if (act === 'adm-cancel') { await adminView(); }
     else if (act === 'adm-del') { await api('/admin/admins/' + encodeURIComponent(t.dataset.email), { method: 'DELETE' }); await adminView(); say('Administrator removed'); }
-    else if (act === 'del') { await api('/contacts/' + t.dataset.id, { method: 'DELETE' }); await contactsView(); say('Contact deleted'); }
+    else if (act === 'del') { await api('/contacts/' + t.dataset.id, { method: 'DELETE' }); await contactsView(contactsChannel); say('Contact deleted'); }
     else if (act === 'customer-del') {
       $('#amsg').innerHTML = `<div class="alert warn">${ICON.alert}<div style="display:grid;gap:12px"><p>Permanently delete <strong>${esc(t.dataset.email)}</strong>? This removes their contacts, campaigns and message history. This cannot be undone.</p><div class="row"><button class="btn" data-act="customer-del-confirm" data-id="${t.dataset.id}">Delete permanently</button><button class="btn secondary" data-act="customer-del-cancel">Cancel</button></div></div></div>`;
       t.disabled = false; return;

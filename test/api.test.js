@@ -43,14 +43,34 @@ test('protected routes need a valid token', async () => {
 });
 
 test('contacts: validation, duplicates and consent', async () => {
-  assert.equal((await call('/api/v1/contacts', { method: 'POST', body: { name: 'X', phone: '12' } })).status, 400);
-  const ok = await call('/api/v1/contacts', { method: 'POST', body: { name: 'Tolu Bakare', phone: '0803 111 2222', opted_in: true } });
+  assert.equal((await call('/api/v1/contacts', { method: 'POST', body: { channel: 'whatsapp', name: 'X', phone: '12' } })).status, 400);
+  const ok = await call('/api/v1/contacts', { method: 'POST', body: { channel: 'whatsapp', name: 'Tolu Bakare', phone: '0803 111 2222', opted_in: true } });
   assert.equal(ok.status, 200);
-  assert.equal((await call('/api/v1/contacts', { method: 'POST', body: { name: 'Dup', phone: '+2348031112222' } })).status, 409);
-  await call('/api/v1/contacts', { method: 'POST', body: { name: 'No Consent', phone: '0803 333 4444' } });
-  assert.equal((await call('/api/v1/contacts/import', { method: 'POST', body: { csv: 'name,phone\nA,0803 555 6666' } })).status, 400);   // consent required
-  const imp = await call('/api/v1/contacts/import', { method: 'POST', body: { consent: true, csv: 'name,phone,email\nAde,0803 555 6666,ade@x.com\nBad,12,\nTolu,0803 111 2222,' } });
+  assert.equal((await call('/api/v1/contacts', { method: 'POST', body: { channel: 'whatsapp', name: 'Dup', phone: '+2348031112222' } })).status, 409);
+  await call('/api/v1/contacts', { method: 'POST', body: { channel: 'whatsapp', name: 'No Consent', phone: '0803 333 4444' } });
+  assert.equal((await call('/api/v1/contacts/import', { method: 'POST', body: { channel: 'whatsapp', csv: 'name,phone\nA,0803 555 6666' } })).status, 400);   // consent required
+  const imp = await call('/api/v1/contacts/import', { method: 'POST', body: { channel: 'whatsapp', consent: true, csv: 'name,phone\nAde,0803 555 6666\nBad,12\nTolu,0803 111 2222' } });
   assert.deepEqual({ a: imp.json.added, d: imp.json.duplicates, i: imp.json.invalid }, { a: 1, d: 1, i: 1 });
+  // WhatsApp and email are two separate address books: importing "Ade" for email too makes a second,
+  // independent contact row, not an update to the WhatsApp one.
+  const impEmail = await call('/api/v1/contacts/import', { method: 'POST', body: { channel: 'email', consent: true, csv: 'name,email\nAde,ade@x.com' } });
+  assert.equal(impEmail.json.added, 1);
+});
+
+test('whatsapp and email contacts are fully separate books, not one shared record', async () => {
+  const wa = (await call('/api/v1/contacts?channel=whatsapp')).json.contacts;
+  const em = (await call('/api/v1/contacts?channel=email')).json.contacts;
+  assert.ok(wa.every((c) => c.phone && !c.email));                          // whatsapp book never carries an email
+  assert.ok(em.every((c) => c.email && !c.phone));                          // email book never carries a phone
+  assert.ok(!wa.some((c) => em.some((e) => e.id === c.id)));                 // disjoint ids: no shared row
+  // A file with both columns, imported into the email book, must ignore the phone column entirely —
+  // the other channel's field never leaks across, even when the source data has it.
+  const mixed = await call('/api/v1/contacts/import', { method: 'POST', body: { channel: 'email', consent: true, csv: 'name,phone,email\nZainab,0803 999 1111,zainab@x.com' } });
+  assert.equal(mixed.json.added, 1);
+  const z = db.prepare("SELECT phone, email, channel FROM contacts WHERE email = 'zainab@x.com'").get();
+  assert.deepEqual({ phone: z.phone, email: z.email, channel: z.channel }, { phone: null, email: 'zainab@x.com', channel: 'email' });
+  assert.equal((await call('/api/v1/contacts', { method: 'POST', body: { channel: 'whatsapp' } })).status, 400);  // readChannel/validation still requires a value
+  assert.equal((await call('/api/v1/contacts', { method: 'POST', body: { channel: 'sms', name: 'X', phone: '0803 000 0000' } })).status, 400); // unknown channel refused
 });
 
 test('campaign lifecycle: audience excludes non-consented contacts, launch queues, pause and resume', async () => {
@@ -72,7 +92,7 @@ test('campaign lifecycle: audience excludes non-consented contacts, launch queue
 
 test('tenants cannot see each other\'s data', async () => {
   const other = (await call('/api/v1/auth/dev-login', { method: 'POST', tok: null, body: { email: 'bayo@example.com' } })).json.token;
-  assert.equal((await call('/api/v1/contacts', { tok: other })).json.contacts.length, 0);
+  assert.equal((await call('/api/v1/contacts?channel=whatsapp', { tok: other })).json.contacts.length, 0);
   assert.equal((await call('/api/v1/campaigns/1', { tok: other })).status, 404);
 });
 
@@ -102,7 +122,7 @@ test('WhatsApp webhook: verification, signature check, STOP opt-out and delivery
 
 test('groups: group sends reach only members; auto-replies queue a reply for a matching inbound message', async () => {
   const g = (await call('/api/v1/groups', { method: 'POST', body: { name: 'VIP' } })).json.id;
-  const ck = (await call('/api/v1/contacts', { method: 'POST', body: { name: 'Kemi Balogun', phone: '0803 777 8888', opted_in: true } })).json.id;
+  const ck = (await call('/api/v1/contacts', { method: 'POST', body: { channel: 'whatsapp', name: 'Kemi Balogun', phone: '0803 777 8888', opted_in: true } })).json.id;
   assert.equal((await call('/api/v1/contacts/' + ck + '/group', { method: 'PUT', body: { group_id: g } })).status, 200);
   assert.equal((await call('/api/v1/groups')).json.groups[0].members, 1);
   assert.equal((await call('/api/v1/campaigns', { method: 'POST', body: { name: 'X', channel: 'whatsapp', body: 'Hi', group_id: 9999 } })).status, 400);
